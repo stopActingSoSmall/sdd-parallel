@@ -1,4 +1,4 @@
-"""Tests for Task 45: Partial Wave Commit, Culprit Bisection, DAG deferral, and BarrierFeedback."""
+"""Tests for Task 45: Partial Wave Commit, Culprit Isolation, DAG deferral, and BarrierFeedback."""
 
 from __future__ import annotations
 

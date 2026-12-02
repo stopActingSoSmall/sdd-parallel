@@ -39,7 +39,7 @@ def _build_epics_11_14_tasks() -> list[TaskNode]:
                 "src/agentlens/canonical/normalizer.py",
             ],
             shared_function_notes={
-                "src/agentlens/canonical/normalizer.py": "_classify_reads post-pass only"
+                "src/agentlens/canonical/normalizer.py": "_classify_reads"
             },
         ),
         TaskNode(
@@ -54,7 +54,7 @@ def _build_epics_11_14_tasks() -> list[TaskNode]:
                 "src/agentlens/cli.py",
             ],
             shared_function_notes={
-                "src/agentlens/canonical/normalizer.py": "error taxonomy counters only"
+                "src/agentlens/canonical/normalizer.py": "_count_error_taxonomy"
             },
         ),
         TaskNode(
@@ -174,31 +174,69 @@ def _build_epics_11_14_tasks() -> list[TaskNode]:
     ]
 
 
-def test_epics_11_14_full_coverage_and_spine_ordering() -> None:
+def test_epics_11_14_full_coverage_and_spine_ordering(tmp_path: Path) -> None:
     tasks = _build_epics_11_14_tasks()
-    scheduler = BSPWaveScheduler(max_tracks=3)
-    plan = scheduler.schedule(tasks, sdd_kit="bmad")
+    scheduler_no_ast = BSPWaveScheduler(max_tracks=3)
+    plan_no_ast = scheduler_no_ast.schedule(tasks, sdd_kit="bmad")
 
     # 1. 100% coverage invariant (all 13 tasks scheduled, including 13-3)
-    assert len(plan.scheduled_task_ids) == 13
-    assert set(plan.scheduled_task_ids) == {t.id for t in tasks}
+    assert len(plan_no_ast.scheduled_task_ids) == 13
+    assert set(plan_no_ast.scheduled_task_ids) == {t.id for t in tasks}
 
+    wave_of_no_ast: dict[str, int] = {}
+    for wave in plan_no_ast.waves:
+        assert len(wave.tracks) <= 3
+        for tid in wave.all_task_ids:
+            wave_of_no_ast[tid] = wave.wave_number
+
+    # 2. Spine Chain A: 11-1 -> 11-4 -> 12-1 -> 12-2
+    assert (
+        wave_of_no_ast["11-1"]
+        < wave_of_no_ast["11-4"]
+        < wave_of_no_ast["12-1"]
+        < wave_of_no_ast["12-2"]
+    )
+
+    # 3. Churn Chain B: 11-1 -> 11-2 -> 13-1 -> 13-2
+    assert (
+        wave_of_no_ast["11-1"]
+        < wave_of_no_ast["11-2"]
+        < wave_of_no_ast["13-1"]
+        < wave_of_no_ast["13-2"]
+    )
+
+    # 4. Scanner Chain C: 11-3 -> 11-4 -> 14-1 -> 14-3
+    assert (
+        wave_of_no_ast["11-3"]
+        < wave_of_no_ast["11-4"]
+        < wave_of_no_ast["14-1"]
+        < wave_of_no_ast["14-3"]
+    )
+
+    # 5. Fail-closed without ASTHotspotScanner: 11-2 and 11-3 must NOT share a wave
+    assert wave_of_no_ast["11-2"] != wave_of_no_ast["11-3"]
+
+    # 6. With real ASTHotspotScanner proving intra-file isolation, 11-2 and 11-3 run in parallel
+    normalizer_path = tmp_path / "src" / "agentlens" / "canonical" / "normalizer.py"
+    normalizer_path.parent.mkdir(parents=True)
+    normalizer_path.write_text(
+        "def _classify_reads() -> None:\n"
+        "    return None\n\n"
+        "def _count_error_taxonomy() -> int:\n"
+        "    return 0\n",
+        encoding="utf-8",
+    )
+    scanner = ASTHotspotScanner(tmp_path)
+    scanner.scan()
+    scheduler_ast = BSPWaveScheduler(max_tracks=3, ast_scanner=scanner)
+    plan_ast = scheduler_ast.schedule(tasks, sdd_kit="bmad")
+
+    assert len(plan_ast.scheduled_task_ids) == 13
     wave_of: dict[str, int] = {}
-    for wave in plan.waves:
+    for wave in plan_ast.waves:
         assert len(wave.tracks) <= 3
         for tid in wave.all_task_ids:
             wave_of[tid] = wave.wave_number
-
-    # 2. Spine Chain A: 11-1 -> 11-4 -> 12-1 -> 12-2
-    assert wave_of["11-1"] < wave_of["11-4"] < wave_of["12-1"] < wave_of["12-2"]
-
-    # 3. Churn Chain B: 11-1 -> 11-2 -> 13-1 -> 13-2
-    assert wave_of["11-1"] < wave_of["11-2"] < wave_of["13-1"] < wave_of["13-2"]
-
-    # 4. Scanner Chain C: 11-3 -> 11-4 -> 14-1 -> 14-3
-    assert wave_of["11-3"] < wave_of["11-4"] < wave_of["14-1"] < wave_of["14-3"]
-
-    # 5. Parallelism: 11-2 and 11-3 run in parallel in Wave 2 (isolated scopes in normalizer.py)
     assert wave_of["11-2"] == wave_of["11-3"]
 
 
@@ -642,9 +680,25 @@ def test_bmad_adapter_extracts_multiline_and_inline_function_scopes(tmp_path: Pa
     assert "_classify_read_churn" in note_11_2
     assert "is_blacklisted_system_dir" in note_11_3
 
-    scheduler = BSPWaveScheduler(max_tracks=2)
+    scheduler_no_ast = BSPWaveScheduler(max_tracks=2)
+    plan_no_ast = scheduler_no_ast.schedule(tasks)
+    # Fail-closed without ASTHotspotScanner: 11-2 and 11-3 are serialized into 2 waves
+    assert len(plan_no_ast.waves) == 2
+
+    demo_normalizer = tmp_path / "src" / "demo" / "normalizer.py"
+    demo_normalizer.parent.mkdir(parents=True)
+    demo_normalizer.write_text(
+        "def _classify_read_churn() -> int:\n"
+        "    return 1\n\n"
+        "def is_blacklisted_system_dir() -> bool:\n"
+        "    return False\n",
+        encoding="utf-8",
+    )
+    scanner = ASTHotspotScanner(tmp_path)
+    scanner.scan()
+    scheduler = BSPWaveScheduler(max_tracks=2, ast_scanner=scanner)
     plan = scheduler.schedule(tasks)
-    # Both tasks have isolated function scopes on normalizer.py, so they can run in parallel
+    # With ASTHotspotScanner confirming isolated function scopes, both tasks run in parallel
     assert len(plan.waves) == 1
     assert set(plan.waves[0].all_task_ids) == {"11-2", "11-3"}
 

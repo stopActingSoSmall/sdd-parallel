@@ -2080,7 +2080,7 @@ class WorktreeManager:
                 return False, gate_cmd, f"{gate_proc.stdout}\n{gate_proc.stderr}"
         return True, "", ""
 
-    def _isolate_culprit_tracks_by_bisection(
+    def _isolate_culprit_tracks_sequentially(
         self,
         wave_number: int,
         pre_merge_head: str,
@@ -2460,7 +2460,7 @@ class WorktreeManager:
                     gates, strict_gates=strict_gates
                 )
                 if not gates_ok:
-                    merged_pairs, merged_commits = self._isolate_culprit_tracks_by_bisection(
+                    merged_pairs, merged_commits = self._isolate_culprit_tracks_sequentially(
                         wave_number=wave_number,
                         pre_merge_head=pre_merge_head,
                         merged_pairs=merged_pairs,

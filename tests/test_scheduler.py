@@ -295,3 +295,27 @@ def test_reschedule_preserves_completed_wave_spine_direction() -> None:
     ]
     assert any(e.source == "A" and e.target == "B" for e in spine_edges)
     assert not any(e.source == "B" and e.target == "A" for e in spine_edges)
+
+
+def test_function_isolation_fails_closed_without_ast_scanner() -> None:
+    """Without an AST scanner, distinct shared_function_notes still trigger DIRECT_COLLISION."""
+    t_a = TaskNode(
+        id="T1",
+        title="Update function A",
+        write_files=["src/module.py"],
+        shared_function_notes={"src/module.py": "fn_a"},
+    )
+    t_b = TaskNode(
+        id="T2",
+        title="Update function B",
+        write_files=["src/module.py"],
+        shared_function_notes={"src/module.py": "fn_b"},
+    )
+    scheduler = BSPWaveScheduler(max_tracks=2, ast_scanner=None)
+    edges = scheduler.build_edges([t_a, t_b])
+    assert any(e.conflict_type == ConflictType.DIRECT_COLLISION for e in edges)
+
+    plan = scheduler.schedule([t_a, t_b])
+    assert len(plan.waves) == 2
+    assert plan.waves[0].all_task_ids == ["T1"]
+    assert plan.waves[1].all_task_ids == ["T2"]

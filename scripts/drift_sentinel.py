@@ -561,6 +561,7 @@ def check_i18n_parity(repo_root: Path, release: bool = False) -> list[DriftFindi
         (repo_root / "ARCHITECTURE.md", i18n / "ja" / "ARCHITECTURE.md"),
         (repo_root / "ARCHITECTURE.md", i18n / "ko" / "ARCHITECTURE.md"),
         (repo_root / "GLOSSARY.md", i18n / "ru" / "GLOSSARY.md"),
+        (repo_root / "docs" / "DESIGN_QA.md", i18n / "ru" / "DESIGN_QA.md"),
         (
             repo_root / "docs" / "dossier" / "01_CORE_PRODUCT_BRIEF.md",
             repo_root / "docs" / "i18n" / "ru" / "dossier" / "01_CORE_PRODUCT_BRIEF.md",

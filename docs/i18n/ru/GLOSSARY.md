@@ -97,7 +97,7 @@ Code: `FileRole.STANDARD`
 
 **Intra-File Function Isolation**:
 Условие, при котором изменения в **Write Surface** двух **TaskNode** затрагивают разные существующие функции внутри одного **Standard Module** без прямых или транзитивных связей вызова между ними внутри файла.
-Rule: При подключённом AST-сканере изоляция проверяется статически по графу вызовов; резервное поведение без AST-сканера подлежит ужесточению до fail-closed.
+Rule: Изоляция требует подключённого AST-сканера, статически проверяющего граф вызовов модуля; без AST-сканера планировщик действует по принципу fail-closed и разводит задачи по разным **Wave**.
 _Avoid_: line-level scope, function lock
 Code: `ASTHotspotScanner.are_functions_isolated`, `BSPWaveScheduler._has_isolated_function_scope`
 
@@ -224,10 +224,10 @@ Code: `merge_python_additive_registry`, `is_python_registry_candidate`
 _Avoid_: best-effort merge, cherry-pick
 Code: `PartialMergeOutcome`, `WorktreeManager.merge_wave`
 
-**Culprit Bisection**:
+**Culprit Isolation**:
 Детерминированная процедура локализации виновника на **Barrier Checkpoint**, выявляющая **WaveTrack**, который сломал объединённый **Checkpoint Quality Gate**, путём последовательного повторного слияния кандидатных **Track Branch** поверх уже принятого здорового префикса.
-_Avoid_: git bisect, random retry
-Code: `WorktreeManager._isolate_culprit_tracks_by_bisection`
+_Avoid_: culprit bisection, git bisect, random retry
+Code: `WorktreeManager._isolate_culprit_tracks_sequentially`
 
 **Barrier Feedback**:
 Структурированный диагностический пакет, формируемый ядром при отказе **WaveTrack** на **Barrier Checkpoint** и содержащий стадию сбоя, диагностический вывод и ссылку на **Safety Backup Branch** для передачи в **Track Context** следующей **Wave**.
@@ -298,7 +298,7 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 - Каждая зависимость, **Type-1 Collision** и добарьерная **Type-2 Collision** (включая предсказания **Intent Collision Classifier**) превращается в **ConflictEdge** внутри **WavePlan**.
 - **WavePlan** распределяет 100% незавершённых **TaskNode** по упорядоченным **Wave**, которым предшествует **Wave 0**.
 - Каждая **Wave** состоит из взаимно бесконфликтных **WaveTrack**; каждый **WaveTrack** закрепляется за одним постоянным **Track Slot**, одной **Track Branch**, одним **Track Worker**, одним **Track Context** и одним **LockManifest** под контролем **Scope Guard**.
-- **Scope Escalation**, зафиксированный в ходе **Wave**, обрабатывается на **Barrier Checkpoint**: расширяет **Write Surface** затронутого **TaskNode** и переносит его в последующую **Wave**; сбой на **Barrier Checkpoint** изолирует виновника через **Partial Barrier Merge** и **Culprit Bisection**, сохраняет его код в **Safety Backup Branch** и передаёт **Barrier Feedback** в **Track Context** следующей **Wave**.
+- **Scope Escalation**, зафиксированный в ходе **Wave**, обрабатывается на **Barrier Checkpoint**: расширяет **Write Surface** затронутого **TaskNode** и переносит его в последующую **Wave**; сбой на **Barrier Checkpoint** изолирует виновника через **Partial Barrier Merge** и **Culprit Isolation**, сохраняет его код в **Safety Backup Branch** и передаёт **Barrier Feedback** в **Track Context** следующей **Wave**.
 - Каждая **Wave** завершается на **Barrier Checkpoint**, проходя **Pre-Merge AST Diff Gate**, **Monotonic Status Merger**, **AST Registry Merger** и **Checkpoint Quality Gate**, после чего записывается **Run Manifest** до сброса **Track Slot**.
 - До слияния на **Barrier Checkpoint** активная **Wave** отменяется через **Wave Abort**; после интеграции в главную ветку последняя **Wave** откатывается через **LIFO Wave Rollback**.
 - **TaskStructuralSignals** экспортируются наружу внешним системам маршрутизации, **Routing Override** поступает внутрь поверх **EffortTier** при запуске **Track Worker**, а **Run Manifest** экспортируется наружу для аудита и систем наблюдаемости.
@@ -334,7 +334,7 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 ### 4. Частичный барьерный мердж, восстановление и откат
 
 > **Разработчик:** «На **Barrier Checkpoint** прошёл **Pre-Merge AST Diff Gate**, и **Monotonic Status Merger** свёл **Status Tracker**, но общий **Checkpoint Quality Gate** упал. Мы теряем работу всех трёх треков?»
-> **Эксперт домена:** «Нет — от этого защищает **Partial Barrier Merge**. **Culprit Bisection** последовательно повторно применяет каждую **Track Branch** поверх принятого здорового префикса, фиксирует здоровые ветки и изолирует сбойный **WaveTrack**».
+> **Эксперт домена:** «Нет — от этого защищает **Partial Barrier Merge**. **Culprit Isolation** последовательно повторно применяет каждую **Track Branch** поверх принятого здорового префикса, фиксирует здоровые ветки и изолирует сбойный **WaveTrack**».
 >
 > **Разработчик:** «А что станет с кодом, который уже успел написать сбойный **Track Worker**?»
 > **Эксперт домена:** «До сброса **Track Slot** ядро сохранит его коммиты в **Safety Backup Branch**, сбросит **TaskStatus** этого **TaskNode** и подложит **Barrier Feedback** в **Track Context** следующей **Wave**. Если бы мы отменили волну до слияния, это был бы **Wave Abort**; если бы баг всплыл *после* интеграции волны, мы выполнили бы **LIFO Wave Rollback**».

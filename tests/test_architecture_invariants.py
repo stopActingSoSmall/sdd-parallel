@@ -234,6 +234,7 @@ def test_multilingual_documentation_parity() -> None:
         (repo_root / "ARCHITECTURE.md", i18n / "pt-BR" / "ARCHITECTURE.md"),
         (repo_root / "ARCHITECTURE.md", i18n / "ja" / "ARCHITECTURE.md"),
         (repo_root / "ARCHITECTURE.md", i18n / "ko" / "ARCHITECTURE.md"),
+        (repo_root / "docs" / "DESIGN_QA.md", i18n / "ru" / "DESIGN_QA.md"),
         # Dossier package
         (
             repo_root / "docs" / "dossier" / "01_CORE_PRODUCT_BRIEF.md",
@@ -577,5 +578,42 @@ def test_drift_sentinel_release_mode_enforces_tier2_locales(tmp_path: Path) -> N
 
     release_findings = sentinel.check_i18n_parity(tmp_path, release=True)
     assert any("zh-CN/GLOSSARY.md" in f.summary and f.is_critical for f in release_findings)
+
+
+def test_public_design_qa_parity_and_opsec() -> None:
+    """Verify EN/RU public DESIGN_QA.md parity and strict absence of private contour leaks."""
+    repo_root = Path(__file__).resolve().parent.parent
+    en_path = repo_root / "docs" / "DESIGN_QA.md"
+    ru_path = repo_root / "docs" / "i18n" / "ru" / "DESIGN_QA.md"
+
+    assert en_path.is_file(), f"Missing public EN DESIGN_QA: {en_path}"
+    assert ru_path.is_file(), f"Missing public RU DESIGN_QA: {ru_path}"
+
+    en_text = en_path.read_text(encoding="utf-8-sig")
+    ru_text = ru_path.read_text(encoding="utf-8-sig")
+
+    en_h2 = [h for h in extract_headings(en_text) if h[0] == 2]
+    ru_h2 = [h for h in extract_headings(ru_text) if h[0] == 2]
+    en_h3 = [h for h in extract_headings(en_text) if h[0] == 3]
+    ru_h3 = [h for h in extract_headings(ru_text) if h[0] == 3]
+
+    assert len(en_h2) == 4 and len(ru_h2) == 4, (
+        f"Expected 4 thematic H2 sections in EN/RU DESIGN_QA.md: {len(en_h2)} vs {len(ru_h2)}"
+    )
+    assert len(en_h3) == len(ru_h3) and len(en_h3) >= 14, (
+        f"Expected matching >=14 H3 Q&A cards in EN/RU DESIGN_QA.md: {len(en_h3)} vs {len(ru_h3)}"
+    )
+
+    forbidden_markers = (
+        "docs/" + "adr/",
+        "master_" + "index.md",
+        "phases" + "/",
+        "docs/" + "marketing/",
+    )
+    for label, content in (("EN", en_text), ("RU", ru_text)):
+        lowered = content.lower()
+        leaked = [marker for marker in forbidden_markers if marker in lowered]
+        assert not leaked, f"{label} DESIGN_QA.md leaked private references: {leaked}"
+
 
 
