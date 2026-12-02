@@ -82,12 +82,12 @@ Operator opens each **Track Slot** in an independent Antigravity window and trig
    ```powershell
    uv run sdd-parallel verify-wave --repo <target-repo-path> --wave <K> [--kit <kit>]
    ```
-2. **Barrier Checkpoint Merge (Full or Partial Barrier Merge with Culprit Bisection):**
+2. **Barrier Checkpoint Merge (Full or Partial Barrier Merge with Culprit Isolation):**
    Merge all **Track Branch** heads into the base branch with **Monotonic Status Merger** (for `sprint-status.yaml`, `tasks.md`, `issues.jsonl`) and **AST Registry Merger** (for **Additive Registry** entrypoints), then run **Checkpoint Quality Gate** checks:
    ```powershell
    uv run sdd-parallel merge --repo <target-repo-path> --wave <K> [--partial-merge] --cleanup [--kit <kit>]
    ```
-   With **Partial Barrier Merge** (enabled by default; override with `--no-partial-merge`), healthy **Track Branch** commits land incrementally while failing **WaveTrack** assignments are isolated via **Culprit Bisection**, preserved on a **Safety Backup Branch** (`backup/wave-<K>-<track>-failed-<ts>`), and recorded as **Barrier Feedback** in `.parallel/barrier-feedback-<story_id>.json` (injected into the next **Wave**'s **Track Context**).
+   With **Partial Barrier Merge** (enabled by default; override with `--no-partial-merge`), healthy **Track Branch** commits land incrementally while failing **WaveTrack** assignments are isolated via **Culprit Isolation**, preserved on a **Safety Backup Branch** (`backup/wave-<K>-<track>-failed-<ts>`), and recorded as **Barrier Feedback** in `.parallel/barrier-feedback-<story_id>.json` (injected into the next **Wave**'s **Track Context**).
    **Checkpoint Quality Gate** commands executed automatically:
    - `uv run pytest`
    - `uv run ruff check src/ tests/`
@@ -126,7 +126,7 @@ All subcommands exposed by `sdd-parallel`:
 - `autopilot`: Generate and execute multi-conversation **Track Worker** launch commands (supports `--routing-file`, `--execute`, `--auto-merge`, `--policy`, `--timeout`).
 - `check-lock`: Validate if modifying a file is permitted by `.parallel-lock.json`.
 - `verify-wave`: Validate that **Track Branch** commits strictly adhere to **LockManifest** boundaries and pass **Pre-Merge AST Diff Gate**.
-- `merge`: **Barrier Checkpoint** merge of parallel **Track Branch** heads with **Checkpoint Quality Gate** checks (supports **Partial Barrier Merge**, **Culprit Bisection**, and **Barrier Feedback**).
+- `merge`: **Barrier Checkpoint** merge of parallel **Track Branch** heads with **Checkpoint Quality Gate** checks (supports **Partial Barrier Merge**, **Culprit Isolation**, and **Barrier Feedback**).
 - `merge-status`: **Monotonic Status Merger** 3-way deterministic reconciliation for **Status Tracker** files (`sprint-status.yaml`, `tasks.md`, `issues.jsonl`).
 - `abort-wave`: Execute **Wave Abort** to discard unmerged **Track Branch** changes and reset **Track Slot** directories.
 - `rollback-wave`: Execute **LIFO Wave Rollback** on the latest merged **Wave** with a **Safety Backup Branch**.

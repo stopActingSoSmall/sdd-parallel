@@ -287,9 +287,9 @@ class BSPWaveScheduler:
         scope_b = self._lookup_function_scope(task_b.shared_function_notes, norm_path)
         if not scope_a or not scope_b or scope_a == scope_b:
             return False
-        if self.ast_scanner is not None:
-            return bool(self.ast_scanner.are_functions_isolated(norm_path, scope_a, scope_b))
-        return True
+        if self.ast_scanner is None:
+            return False
+        return bool(self.ast_scanner.are_functions_isolated(norm_path, scope_a, scope_b))
 
     def compute_structural_signals(
         self,
