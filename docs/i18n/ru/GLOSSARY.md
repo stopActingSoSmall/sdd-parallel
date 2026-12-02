@@ -20,212 +20,271 @@
 ### 1. Единицы работы и артефакты SDD
 
 **SDD Kit**:
-Внешняя методология спецификаций, управляющая дорожной картой, контрактами проектирования и артефактами задач в репозитории в собственном формате. При обнаружении нескольких **SDD Kit** в одном репозитории ядро активирует один целевой **SDD Kit** с незавершёнными **TaskNode** и выдаёт диагностику о сосуществовании остальных.
+Внешняя методология спецификаций, управляющая дорожной картой, контрактами проектирования и артефактами задач в репозитории в собственном формате.
+Rule: При наличии нескольких **SDD Kit** в одном репозитории ядро активирует один целевой **SDD Kit** с незавершёнными **TaskNode** и выдаёт диагностику о сосуществовании остальных.
 _Avoid_: backlog tool, tracker plugin, project manager
+Code: `ADAPTER_REGISTRY`, `detect_sdd_kits`, `get_adapter`
 
 **Kit Adapter**:
-Двусторонний мост для конкретного **SDD Kit**, который извлекает канонические **TaskNode** из его артефактов перед планированием и синхронизирует обновлённый **TaskStatus** обратно в его **Status Tracker** на **Barrier Checkpoint** или при **LIFO Wave Rollback**.
+Двусторонний мост для конкретного **SDD Kit**, извлекающий канонические **TaskNode** перед планированием и синхронизирующий обновлённый **TaskStatus** обратно в **Status Tracker** на **Barrier Checkpoint** или при **LIFO Wave Rollback**.
 _Avoid_: parser, connector, loader
+Code: `SDDAdapterProtocol`
 
 **Epic**:
-Именованная группа связанных **TaskNode** внутри **SDD Kit** (инициатива, фича или фаза), которая задаёт область видимости их идентификаторов и может требовать наличия общего **Protected Contract** до запуска **Wave**.
-_Avoid_: feature folder, milestone, initiative
+Именованная группа связанных **TaskNode** внутри **SDD Kit** (инициатива, фича или фаза), задающая область видимости их идентификаторов и способная требовать общий **Protected Contract** до запуска **Wave**.
+_Avoid_: feature folder, milestone
+Code: `TaskNode.epic_id`, `BMADAdapter.check_epic_contexts`
 
 **TaskNode**:
-Единственная каноническая единица работы внутри ядра, извлечённая из **SDD Kit** и определяемая своим **TaskStatus**, **Write Surface**, **Read Surface** и зависимостями от других **TaskNode**.
+Единственная каноническая единица работы внутри ядра, извлечённая из **SDD Kit** и определяемая своим **TaskStatus**, **Write Surface**, **Read Surface** и явными зависимостями от других **TaskNode**.
 _Avoid_: story, ticket, issue, work item (использовать эти слова только при цитировании сырых артефактов внешнего **SDD Kit**)
+Code: `TaskNode`
 
 **TaskStatus**:
-Позиция **TaskNode** на монотонной полурешётке прогресса: при слиянии через **Monotonic Status Merger** состояние движется только вперёд к завершению, а сброс назад происходит исключительно при **Scope Escalation**, отклонении в **Partial Barrier Merge** или при **LIFO Wave Rollback**.
+Состояние жизненного цикла **TaskNode**, прогресс которого при штатном исполнении движется строго вперёд к завершению.
+Rule: При сведении через **Monotonic Status Merger** **TaskStatus** продвигается только вперёд; сброс назад происходит исключительно при **Scope Escalation**, отклонении в **Partial Barrier Merge** или **LIFO Wave Rollback**.
 _Avoid_: state, stage, triage label
+Code: `TaskStatus`, `TaskStatus.rank`, `TaskStatus.from_raw`
 
 **Write Surface**:
 Множество файлов репозитория, подлежащих созданию или модификации при исполнении **TaskNode**.
-_Avoid_: target files, touched files, write_files
+_Avoid_: target files, touched files
+Code: `TaskNode.write_files`, `WaveTrack.exclusive_write_files` (wire: `"write_files"`)
 
 **Read Surface**:
 Множество файлов репозитория, чтение или импорт которых требуется при исполнении **TaskNode** без права их модификации.
-_Avoid_: context files, read_files
+_Avoid_: context files
+Code: `TaskNode.read_files` (wire: `"read_files"`)
 
 **Status Tracker**:
-Разделяемый артефакт внешнего **SDD Kit**, фиксирующий текущий **TaskStatus** каждого **TaskNode**; он обновляется параллельными процессами **Track Worker** в ходе **Wave** (со сведением через **Monotonic Status Merger**) либо централизованно через **Kit Adapter** на **Barrier Checkpoint**.
+Разделяемый артефакт внешнего **SDD Kit**, фиксирующий текущий **TaskStatus** каждого **TaskNode**.
+Rule: Он обновляется либо параллельными процессами **Track Worker** (со сведением через **Monotonic Status Merger**), либо централизованно через **Kit Adapter** на **Barrier Checkpoint**.
 _Avoid_: status file, progress log, backlog file
+Code: `SDDAdapterProtocol.get_status_files`, `SDDAdapterProtocol.reset_tasks_status`
 
 **Protected Contract**:
-Общий проектный, архитектурный или конфигурационный артефакт внешнего **SDD Kit** (конституция проекта, контекст **Epic**, глобальная конфигурация или неизменяемый структурный реестр **TaskNode**), который обновляется только на главной ветке за пределами параллельного исполнения (в **Wave 0** или между **Wave**) и блокируется в режиме «только чтение» для каждого **Track Worker** на всё время выполнения **Wave**.
-_Avoid_: locked spec, static doc, forbidden_files
+Общий проектный, архитектурный или конфигурационный артефакт внешнего **SDD Kit**, остающийся вне параллельных правок на время **Wave**.
+Rule: Он обновляется только на главной ветке за пределами параллельного исполнения (в **Wave 0** или между **Wave**) и блокируется в режиме чтения для каждого **Track Worker** на всю длительность **Wave**.
+_Avoid_: locked spec, static doc
+Code: `SDDAdapterProtocol.get_forbidden_files`, `LockManifest.forbidden_files` (wire: `"forbidden_files"`)
 
 ### 2. Таксономия файлов и граф конфликтов
 
 **FileRole**:
-Архитектурная классификация файла репозитория — **Spine File**, **Additive Registry** или **Standard Module**, — определяющая правила параллельного упоминания его в **Write Surface** нескольких **TaskNode**.
+Архитектурная классификация файла репозитория — **Spine File**, **Additive Registry** или **Standard Module**, — определяющая допустимость его параллельного включения в **Write Surface** нескольких **TaskNode** одной **Wave**.
 _Avoid_: file type, module category
+Code: `FileRole`, `ASTHotspotScanner.classify_file`, `BSPWaveScheduler.get_file_role`
 
 **Spine File**:
-Фундаментальный модуль схемы данных, контрактов или высокосвязного ядра системы, попадание которого в **Write Surface** нескольких **TaskNode** требует их строгой последовательной сериализации по разным **Wave**.
+Фундаментальный модуль схемы данных, контрактов или высокосвязного ядра системы, включение которого в **Write Surface** нескольких **TaskNode** требует их строгой последовательной сериализации по разным **Wave**.
 _Avoid_: core file, shared file, bottleneck
+Code: `FileRole.SPINE`, `DEFAULT_CONTRACT_GLOBS`, `is_contract_file`
 
 **Spine Bucket**:
-Упорядоченная директория последовательных артефактов (например, миграций схемы или записей архитектурных решений), внутри которой наличие даже *разных по имени* новых файлов в **Write Surface** нескольких **TaskNode** сериализуется в разные **Wave** во избежание коллизий нумерации.
+Каталог последовательно нумеруемых артефактов (например, миграций схемы или записей архитектурных решений), файлы которого из **Write Surface** разных **TaskNode** сериализуются в разные **Wave** даже при несовпадающих именах.
 _Avoid_: migration folder, locked directory
+Code: `DEFAULT_SPINE_BUCKET_GLOBS`, `extract_spine_bucket`
 
 **Additive Registry**:
-Модуль-точка входа, который может одновременно входить в **Write Surface** нескольких **TaskNode** в рамках одной **Wave** для независимого добавления команд или экспортов символов, детерминированно сводимых на барьере через **AST Registry Merger**.
+Модуль-точка входа, который может одновременно входить в **Write Surface** нескольких **TaskNode** в рамках одной **Wave** для независимых регистраций или экспортов символов, детерминированно сводимых через **AST Registry Merger**.
 _Avoid_: shared router, union file
+Code: `FileRole.ADDITIVE_REGISTRY`, `is_python_registry_candidate`
 
 **Standard Module**:
-Обычный модуль бизнес-логики, представления или тестов, для которого любое пересечение **Write Surface** двух **TaskNode** запрещает их запуск в одной **Wave**, если статически не доказана **Intra-File Function Isolation**.
+Обычный модуль бизнес-логики, представления или тестов, для которого любое пересечение **Write Surface** двух **TaskNode** запрещает их запуск в одной **Wave**, если не выполняется **Intra-File Function Isolation**.
 _Avoid_: regular file, leaf file
+Code: `FileRole.STANDARD`
 
 **Intra-File Function Isolation**:
-Статически верифицированное условие, доказывающее, что изменения в **Write Surface** двух **TaskNode** затрагивают разные существующие функции внутри одного **Standard Module**, не имеющие прямых или транзитивных связей вызова внутри файла.
+Условие, при котором изменения в **Write Surface** двух **TaskNode** затрагивают разные существующие функции внутри одного **Standard Module** без прямых или транзитивных связей вызова между ними внутри файла.
+Rule: При подключённом AST-сканере изоляция проверяется статически по графу вызовов; резервное поведение без AST-сканера подлежит ужесточению до fail-closed.
 _Avoid_: line-level scope, function lock
+Code: `ASTHotspotScanner.are_functions_isolated`, `BSPWaveScheduler._has_isolated_function_scope`
 
 **Symbol Linking**:
-Статическое разрешение имён классов, функций и модулей, упомянутых в тексте спецификации **TaskNode**, в пути к файлам репозитория: если **Write Surface** задачи пуста, найденные файлы дополняют её **Write Surface**; если **Write Surface** уже задана явно, дополнительно упомянутые в тексте символы добавляются только в **Impact Radius** во избежание ложной сериализации.
+Статическое разрешение имён классов, функций и модулей, упомянутых в спецификации **TaskNode**, в пути к файлам репозитория.
+Rule: Найденные файлы дополняют пустую **Write Surface**, а при уже явно заданной **Write Surface** попадают только в **Impact Radius** во избежание ложной сериализации.
 _Avoid_: fuzzy matching, text search
+Code: `ASTHotspotScanner.link_tasks`, `ASTHotspotScanner.resolve_symbols_in_text`
 
 **Impact Radius**:
-Окрестность графа вызовов и импортов вокруг **Write Surface** конкретного **TaskNode**, охватывающая все зависимые модули, которые могут быть семантически затронуты изменениями в этих файлах.
+Окрестность графа вызовов и импортов вокруг **Write Surface** конкретного **TaskNode**, охватывающая зависимые модули, которые могут быть семантически затронуты изменениями в этих файлах.
 _Avoid_: blast radius, dependency tree
+Code: `TaskNode.impact_files`, `CRGSidecarAdapter.compute_impact_files`, `ASTHotspotScanner.get_importers`
 
 **Namespace Token**:
-Глобальный идентификатор внешнего интерфейса системы — флаг командной строки, переменная окружения или HTTP-маршрут, — заявленный в спецификации **TaskNode**; совпадение **Namespace Token** у двух задач порождает **Type-2 Collision** и блокирующее ребро **ConflictEdge** даже при непересекающихся **Write Surface**.
+Глобальный идентификатор внешнего интерфейса системы — флаг командной строки, переменная окружения или HTTP-маршрут, — заявленный в спецификации **TaskNode**.
+Rule: Совпадение **Namespace Token** у двух задач порождает **Type-2 Collision** и блокирующее ребро **ConflictEdge** даже при непересекающихся **Write Surface**.
 _Avoid_: global key, symbol name
+Code: `TaskNode.namespace_tokens`, `ASTHotspotScanner.extract_namespace_tokens`, `ConflictType.NAMESPACE_COLLISION`
 
 **Type-1 Collision**:
-Прямое пересечение **Write Surface** двух **TaskNode** за пределами файлов **Additive Registry** и условий **Intra-File Function Isolation**, которое при параллельном исполнении приведёт к текстовым маркерам конфликта слияния.
+Прямое пересечение **Write Surface** двух **TaskNode** за пределами исключений **Spine File**, **Additive Registry** и **Intra-File Function Isolation**, приводящее к текстовым маркерам конфликта слияния при параллельном исполнении.
 _Avoid_: git conflict, file overlap
+Code: `ConflictType.DIRECT_COLLISION`, `BSPWaveScheduler.build_edges`
 
 **Type-2 Collision**:
-Семантический конфликт второго рода — также именуемый *семантической мердж-бомбой (Semantic Merge-Bomb)*, — при котором параллельные **Track Branch** сливаются чисто без текстовых маркеров конфликта, но разрушают компиляцию, типизацию, поведенческие инварианты или архитектуру системы. Разбивается на восемь взаимоисключающих классов: (A) *контрактно-сигнатурный слом*, (B) *дрейф поведения и значений по умолчанию*, (C) *порядковая коллизия в* **Spine Bucket**, (D) *коллизия* **Namespace Token**, (E) *гонка разделяемых ресурсов и жизненного цикла*, (F) *семантическое дублирование вспомогательных функций*, (G) *встречный цикл импортов между ветками* и (H) *конфликт манифестов зависимостей и lock-файлов*.
+Семантический конфликт второго рода — также именуемый *семантической мердж-бомбой (Semantic Merge-Bomb)*, — при котором параллельные **Track Branch** сливаются чисто без текстовых маркеров конфликта, но нарушают компиляцию, типизацию, инварианты или архитектуру в рамках восьми взаимоисключающих классов (A–H, см. `ARCHITECTURE.md`).
 _Avoid_: silent bug, logical conflict
+Code: `ConflictType.SEMANTIC_COLLISION`, `ConflictType.SPINE_ORDER`, `ConflictType.NAMESPACE_COLLISION`
 
 **ConflictEdge**:
-Ограничивающее ребро между двумя **TaskNode** в графе конфликтов ядра, запрещающее размещать их в одной **Wave**. Бывает либо *направленным ребром порядка* (при явной зависимости либо общем **Spine File** или **Spine Bucket**, требующим строгого порядка следования **Wave**), либо *ненаправленным ребром несовместимости* (при **Type-1 Collision** или **Type-2 Collision**, запрещающим только исполнение в одной и той же **Wave**).
+Ограничивающее ребро между двумя **TaskNode** в графе конфликтов ядра, запрещающее размещать их в одной **Wave**.
+Rule: Бывает *направленным ребром порядка* (при явной зависимости, общем **Spine File** или **Spine Bucket**) либо *ненаправленным ребром несовместимости* (при **Type-1 Collision** или **Type-2 Collision**).
 _Avoid_: dependency link, blocker
+Code: `ConflictEdge`, `ConflictType`, `BSPWaveScheduler.build_edges`
 
 ### 3. Планирование волн и изоляция слотов
 
 **Wave 0**:
-Предстартовая подготовительная фаза на главной ветке репозитория до запуска первой параллельной **Wave**, в рамках которой устраняются незафиксированные изменения, финализируются обязательные **Protected Contract** для целевых **Epic** и выносятся общие базовые утилиты.
+Предстартовая подготовительная фаза на главной ветке репозитория до запуска первой параллельной **Wave**, в рамках которой устраняются незафиксированные изменения, финализируются обязательные **Protected Contract** и выносятся общие базовые утилиты.
 _Avoid_: pre-flight step, setup phase
+Code: `WavePlan.wave_zero_blockers`, `SDDAdapterProtocol.check_wave_zero_blockers`
 
 **WavePlan**:
-Полное детерминированное и ацикличное расписание репозитория, формируемое ядром и распределяющее 100% незавершённых **TaskNode** активного **SDD Kit** по упорядоченным **Wave** на основе графа **ConflictEdge**.
+Полный детерминированный план исполнения, построенный по ацикличному графу **ConflictEdge** и распределяющий 100% незавершённых **TaskNode** активного **SDD Kit** по упорядоченным **Wave**.
 _Avoid_: roadmap, schedule file
+Code: `WavePlan`, `BSPWaveScheduler.schedule`, `BSPWaveScheduler.reschedule_remaining_waves`
 
 **Wave**:
-Один шаг синхронного параллельного исполнения (Bulk Synchronous Parallel), объединяющий множество взаимно бесконфликтных **WaveTrack**, которые выполняются одновременно и независимо вплоть до общего **Barrier Checkpoint**.
+Один шаг синхронного параллельного исполнения (Bulk Synchronous Parallel), объединяющий множество взаимно бесконфликтных **WaveTrack**, которые выполняются одновременно вплоть до общего **Barrier Checkpoint**.
 _Avoid_: batch, sprint, phase, stage
+Code: `Wave`, `WorktreeManager.prepare_wave`, `WorktreeManager.merge_wave`
 
 **WaveTrack**:
 Логическое назначение одного или нескольких последовательных **TaskNode** в конкретный **Track Slot** на время одной **Wave**.
 _Avoid_: slot, worktree, thread, lane
+Code: `WaveTrack`
 
 **Track Slot**:
-Постоянная физическая директория рабочей копии на диске, разделяющая тяжёлые зависимости окружения с главным репозиторием и переиспользуемая между **Wave** через атомарный сброс на месте без удаления директории.
+Постоянная физическая директория рабочей копии на диске, разделяющая тяжёлые зависимости окружения с главным репозиторием и переиспользуемая между **Wave** через сброс на месте без удаления каталога.
 _Avoid_: ephemeral worktree, track, container
+Code: `WorktreeManager.worktree_path_for_track`, `WorktreeManager.sync_environment`
 
 **Track Branch**:
 Изолированная ветка системы контроля версий, привязанная к **Track Slot** на время активной **Wave** и интегрируемая в главную ветку на **Barrier Checkpoint**.
 _Avoid_: feature branch, task branch
+Code: `WorktreeManager.branch_name_for_track`, `TrackManifestEntry.branch`
 
 **Track Worker**:
-Изолированный агентный процесс верхнего уровня, запущенный непосредственно в рабочей директории конкретного **Track Slot** для выполнения назначенного **WaveTrack** в рамках правил **Track Context** и периметра **LockManifest**.
+Изолированный агентный процесс верхнего уровня, запущенный непосредственно в рабочей директории конкретного **Track Slot** для выполнения назначенного **WaveTrack** под управлением **Track Context** и **LockManifest**.
 _Avoid_: subagent, background thread, worker agent
+Code: `AutopilotLauncher`, `WaveRunner`, `SingleShotExecutionPolicy`
 
 **Track Context**:
-Читаемый агентом и человеком операционный брифинг внутри **Track Slot**, сообщающий **Track Worker** назначенный **WaveTrack** (и его **TaskNode**), эксклюзивную **Write Surface**, правила добавления в **Additive Registry**, список заблокированных соседними треками файлов и накопленный **Barrier Feedback**.
+Операционный брифинг внутри **Track Slot**, сообщающий **Track Worker** назначенный **WaveTrack**, допустимую **Write Surface**, заблокированные соседние файлы и накопленный **Barrier Feedback**.
 _Avoid_: worker prompt, context dump
+Code: `WorktreeManager.render_track_context_md`, `WorktreeManager.inject_track_boundary`
 
 **LockManifest**:
-Машиночитаемый периметр безопасности внутри **Track Slot**, принудительно контролируемый **Scope Guard** и задающий разрешённые шаблоны записи, разделяемые **Additive Registry**, запрещённые файлы соседних **WaveTrack** или **Protected Contract**, а также изолированные ресурсы среды вроде выделенного сетевого порта.
+Машиночитаемый периметр безопасности внутри **Track Slot** под контролем **Scope Guard**, задающий разрешённые шаблоны записи, разделяемые **Additive Registry**, запрещённые файлы соседей или **Protected Contract** и изолированные ресурсы среды.
 _Avoid_: permission file, acl config, blast radius
+Code: `LockManifest`, `WorktreeManager.build_lock_manifest`, `find_lock_manifest`
 
 **Scope Guard**:
-Трёхуровневый механизм принудительной изоляции внутри **Track Slot**, перехватывающий файловые операции **Track Worker**, терминальные команды и права файловой системы для блокировки любой записи за пределами **LockManifest** с сохранением чистого статуса системы контроля версий.
+Механизм принудительной изоляции внутри **Track Slot**, перехватывающий файловые и командные операции **Track Worker** и выставляющий блокировки файловой системы для запрета записи за пределами **LockManifest**.
 _Avoid_: sandbox, linter, firewall
+Code: `HookDecision`, `evaluate_tool_access`, `configure_claude_settings`
 
 **Scope Escalation**:
-Штатный протокол динамического расширения границ задачи: *во время **Wave*** **Track Worker**, столкнувшись с запретом **LockManifest**, останавливает правку и фиксирует запрос на расширение, а *на **Barrier Checkpoint*** ядро добавляет запрошенный файл в **Write Surface** данного **TaskNode** и переносит его в последующую **Wave** через пересчёт хвоста **WavePlan**.
+Штатный протокол динамического расширения границ задачи при обращении **Track Worker** к файлу, запрещённому в **LockManifest**.
+Rule: Во время **Wave** **Track Worker** останавливает правку и фиксирует запрос расширения; на **Barrier Checkpoint** ядро добавляет файл в **Write Surface** этого **TaskNode** и переносит его в последующую **Wave**.
 _Avoid_: lock violation, barrier NACK, permission error
+Code: `record_scope_escalation`, `WorktreeManager.check_scope_escalations`, `TaskStatus.ESCALATED_DEFERRED`
 
 ### 4. Барьерное слияние и самовосстановление
 
 **Barrier Checkpoint**:
-Точка синхронизации в конце **Wave**, на которой каждая **Track Branch** проходит аудит соблюдения **LockManifest**, анализ **Pre-Merge AST Diff Gate** и проверку **Checkpoint Quality Gate** перед интеграцией в главную ветку и переходом к следующей **Wave**.
+Точка синхронизации в конце **Wave**, где каждая **Track Branch** проходит аудит **LockManifest**, анализ **Pre-Merge AST Diff Gate** и проверку **Checkpoint Quality Gate** перед переходом к следующей **Wave**.
 _Avoid_: sync point, release gate, merge step
+Code: `WorktreeManager.verify_wave`, `WorktreeManager.merge_wave`
 
 **Pre-Merge AST Diff Gate**:
-Добарьерный статический анализатор изменений параллельных **Track Branch**, выполняемый *до* слияния в главную ветку для перехвата структурных **Type-2 Collision** — встречных циклов импортов, дрейфа сигнатур и значений по умолчанию, дубликатов новых вспомогательных функций и конфликтов lock-файлов.
+Статический анализатор диффов параллельных **Track Branch**, выполняемый на этапе **Barrier Checkpoint** *до* слияния в главную ветку для перехвата структурных **Type-2 Collision**.
 _Avoid_: linter, pre-commit hook
+Code: `run_pre_merge_ast_diff_gate`, `ASTGateFinding`
 
 **Checkpoint Quality Gate**:
 Стек-независимая проектная проверка качества (автотесты, статическая проверка типов, линтер), выполняемая на **Barrier Checkpoint** для подтверждения работоспособности интегрированной главной ветки.
 _Avoid_: ci script, smoke test
+Code: `Wave.checkpoint_gates`, `resolve_checkpoint_gates`
 
 **Monotonic Status Merger**:
 Детерминированный трёхсторонний мерджер для артефактов **Status Tracker**, выбирающий максимальный ранг **TaskStatus** между базой и сливаемыми ветками и гарантирующий бесконфликтное сведение статусов.
 _Avoid_: yaml resolver, git union merge
+Code: `get_status_merger`, `merge_sprint_status_yaml`, `merge_markdown_task_checklists`
 
 **AST Registry Merger**:
-Детерминированный трёхсторонний синтаксический мерджер для файлов **Additive Registry**, безопасно объединяющий непересекающиеся импорты, экспорты и новые верхнеуровневые определения, но завершающийся безопасным отказом (fail-closed) с передачей в **Partial Barrier Merge** при мутации существующих тел функций или коллизии имён.
+Детерминированный трёхсторонний синтаксический мерджер для файлов **Additive Registry**, объединяющий непересекающиеся импорты, экспорты и новые верхнеуровневые определения, но завершающийся отказом (fail-closed) в **Partial Barrier Merge** при мутации существующих определений или коллизии символов.
 _Avoid_: text merger, regex merger
+Code: `merge_python_additive_registry`, `is_python_registry_candidate`
 
 **Partial Barrier Merge**:
 Режим барьерной интеграции, при котором здоровые коммиты **Track Branch** инкрементально фиксируются в главной ветке, а сбойные **WaveTrack** изолируются и откладываются без потери работы здоровых соседей.
 _Avoid_: best-effort merge, cherry-pick
+Code: `PartialMergeOutcome`, `WorktreeManager.merge_wave`
 
 **Culprit Bisection**:
-Детерминированная процедура локализации виновника на **Barrier Checkpoint**, определяющая, какой именно **WaveTrack** сломал объединённый **Checkpoint Quality Gate**, путём индивидуальной проверки кандидатных **Track Branch** поверх чистой базы.
+Детерминированная процедура локализации виновника на **Barrier Checkpoint**, выявляющая **WaveTrack**, который сломал объединённый **Checkpoint Quality Gate**, путём последовательного повторного слияния кандидатных **Track Branch** поверх уже принятого здорового префикса.
 _Avoid_: git bisect, random retry
+Code: `WorktreeManager._isolate_culprit_tracks_by_bisection`
 
 **Barrier Feedback**:
-Структурированный диагностический пакет, формируемый ядром при отказе **WaveTrack** на **Barrier Checkpoint** (на этапе слияния, **Pre-Merge AST Diff Gate** или **Checkpoint Quality Gate**), содержащий стадию сбоя, вывод ошибки и ссылку на **Safety Backup Branch** для инжекции в **Track Context** следующей **Wave**.
+Структурированный диагностический пакет, формируемый ядром при отказе **WaveTrack** на **Barrier Checkpoint** и содержащий стадию сбоя, диагностический вывод и ссылку на **Safety Backup Branch** для передачи в **Track Context** следующей **Wave**.
 _Avoid_: barrier NACK, error log, scope escalation, crash report
+Code: `BarrierFeedback`, `load_barrier_feedback`
 
 **Safety Backup Branch**:
-Неизменяемая страховочная ветка системы контроля версий, автоматически создаваемая перед отклонением сбойного **WaveTrack** при отказе **Pre-Merge AST Diff Gate** или в ходе **Partial Barrier Merge**, а также перед выполнением **LIFO Wave Rollback**, чтобы ни одна строка кода **Track Worker** не была утрачена безвозвратно.
+Сохранённая страховочная ветка системы контроля версий, не перезаписываемая ядром и автоматически создаваемая перед отклонением сбойного **WaveTrack** или перед выполнением **LIFO Wave Rollback**, чтобы код **Track Worker** не был утрачен.
 _Avoid_: temp branch, stash, backup ref
+Code: `WorktreeManager._preserve_failed_track_branch`, `WorktreeRollbackManager.rollback_wave`
 
 **Wave Abort**:
 Отмена *ещё не слитой* активной **Wave**, сбрасывающая все рабочие копии **Track Slot** к текущему состоянию главной ветки без изменения самой главной ветки и истории ранее завершённых **Wave**.
 _Avoid_: wave rollback, git reset
+Code: `WorktreeManager.abort_wave`, `WorktreeRollbackManager.abort_wave`
 
 **LIFO Wave Rollback**:
-Транзакционный откат последней *уже слитой* **Wave** строго в порядке «последняя вошла — первой вышла» (Last-In-First-Out) с сохранением **Safety Backup Branch**, возвратом главной ветки к добарьерному коммиту и восстановлением **TaskStatus** затронутых **TaskNode** через **Kit Adapter**.
+Транзакционный откат последней *уже слитой* **Wave** строго в порядке «последняя вошла — первой вышла» (Last-In-First-Out) с сохранением **Safety Backup Branch**, возвратом главной ветки к добарьерному коммиту и восстановлением **TaskStatus** через **Kit Adapter**.
 _Avoid_: git revert, wave abort
+Code: `LIFORollbackViolationError`, `WorktreeRollbackManager.rollback_wave`
 
 ### 5. Политики исполнения и внешние контракты
 
 **EffortTier**:
 Грубая базовая подсказка уровня когнитивной сложности (низкий, средний или высокий), назначаемая **TaskNode** по умолчанию при отсутствии внешнего **Routing Override**.
 _Avoid_: model tier, cost tier
+Code: `EffortTier`, `AutopilotLauncher.resolve_model_for_effort`
 
 **TaskStructuralSignals**:
-Детерминированный вектор статических метрик сложности каждого **TaskNode** (размер **Write Surface**, связность модулей, касание **Spine File**, объём кода и степень по **ConflictEdge**), экспортируемый в **WavePlan** для внешних систем маршрутизации.
+Детерминированный вектор статических метрик сложности каждого **TaskNode**, вычисляемый ядром и экспортируемый в **WavePlan** для внешних систем маршрутизации.
 _Avoid_: token estimate, cost score
+Code: `TaskStructuralSignals`, `BSPWaveScheduler.compute_structural_signals`
 
 **Routing Override**:
-Внешний входной контракт, передающий для каждого **TaskNode** выбор модели, уровень рассуждений и режим исполнения (сформированный внешней системой маршрутизации или оператором), который переопределяет дефолтный **EffortTier** при запуске **Track Worker**.
+Внешний входной контракт, передающий для каждого **TaskNode** выбор модели, уровень рассуждений и режим исполнения поверх **EffortTier** при запуске **Track Worker**.
 _Avoid_: internal router config, model map
+Code: `RoutingOverride`, `load_routing_overrides`, `apply_routing_overrides`
 
 **TaskIntentVector**:
-*(Планируемый контракт — Эпоха II)* Структурированный паспорт семантических намерений, извлекаемый из спецификации **TaskNode** ещё до написания кода и фиксирующий предлагаемые новые утилиты, изменяемые поведенческие инварианты, заявляемые **Namespace Token** и разделяемые ресурсы среды.
+*(Планируемый контракт)* Структурированный паспорт семантических намерений, извлекаемый из спецификации **TaskNode** до написания кода и фиксирующий предлагаемые новые утилиты, изменяемые поведенческие инварианты, заявляемые **Namespace Token** и разделяемые ресурсы среды.
 _Avoid_: embedding, prompt summary
+Code: —
 
 **Intent Collision Classifier**:
-*(Планируемый контракт — Эпоха II)* Опциональный попарный классификатор, сопоставляющий паспорта **TaskIntentVector** двух несвязанных по файлам **TaskNode** при построении **WavePlan** для добавления упреждающего **ConflictEdge** против скрытых **Type-2 Collision**.
+*(Планируемый контракт)* Опциональный попарный классификатор, сопоставляющий паспорта **TaskIntentVector** несвязанных по файлам **TaskNode** при построении **WavePlan** для добавления упреждающего **ConflictEdge** против скрытых **Type-2 Collision**.
 _Avoid_: llm planner, duplicate checker
+Code: —
 
 **Bounded Cyclic Review**:
 Политика автономного исполнения **WaveTrack**, в которой **Track Worker** и независимый ревьюер работают в ограниченном бюджете итераций с заморозкой кода при квалифицированном вердикте и гашением циклических осцилляций правок.
 _Avoid_: infinite agent loop, parent polling
+Code: `BoundedCyclicReviewPolicy`, `IterationDirective`, `ReviewVerdict`
 
 **Run Manifest**:
-Структурированный реестр фактов исполнения, записываемый на **Barrier Checkpoint** строго до сброса **Track Slot** и фиксирующий хэши коммитов, изменённые файлы, предотвращённые **ConflictEdge** и идентификаторы сессий **Track Worker** для аудита и внешних систем наблюдаемости.
+Структурированный реестр фактов исполнения, записываемый на **Barrier Checkpoint** строго до сброса **Track Slot** и фиксирующий хэши коммитов, изменённые файлы, предотвращённые **ConflictEdge** и идентификаторы сессий **Track Worker** для аудита и внешней наблюдаемости.
 _Avoid_: telemetry log, trace dump
+Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 
 ---
 
@@ -234,8 +293,8 @@ _Avoid_: telemetry log, trace dump
 - В одном репозитории могут сосуществовать артефакты нескольких **SDD Kit**; ядро активирует один **SDD Kit** и выдаёт диагностику о сосуществовании остальных.
 - Каждый **SDD Kit** обслуживается ровно одним **Kit Adapter**, который переводит его артефакты в **TaskNode** (сгруппированные по **Epic**), определяет его **Status Tracker** и защищает его **Protected Contract**.
 - Каждый **TaskNode** обладает **TaskStatus**, **Write Surface**, **Read Surface** и **TaskStructuralSignals**; **Symbol Linking** расширяет его **Write Surface**, если она пуста, либо дополняет **Impact Radius**, если **Write Surface** уже задана явно.
-- Каждый файл репозитория получает **FileRole** (**Spine File**, **Additive Registry** или **Standard Module**), а упорядоченные последовательные директории объединяются в **Spine Bucket**.
-- Пересечение **Write Surface** порождает **Type-1 Collision**, если не снято через **Additive Registry** или **Intra-File Function Isolation**; семантические пересечения по **Impact Radius**, **Spine Bucket**, **Namespace Token** или **TaskIntentVector** порождают **Type-2 Collision**.
+- Каждый файл репозитория получает **FileRole** (**Spine File**, **Additive Registry** или **Standard Module**), а каталоги последовательных артефактов объединяются в **Spine Bucket**.
+- Пересечение **Write Surface** порождает **Type-1 Collision**, если не относится к **Spine File** или не снято через **Additive Registry** либо **Intra-File Function Isolation**; семантические пересечения по **Impact Radius**, **Spine Bucket**, **Namespace Token** или **TaskIntentVector** порождают **Type-2 Collision**.
 - Каждая зависимость, **Type-1 Collision** и добарьерная **Type-2 Collision** (включая предсказания **Intent Collision Classifier**) превращается в **ConflictEdge** внутри **WavePlan**.
 - **WavePlan** распределяет 100% незавершённых **TaskNode** по упорядоченным **Wave**, которым предшествует **Wave 0**.
 - Каждая **Wave** состоит из взаимно бесконфликтных **WaveTrack**; каждый **WaveTrack** закрепляется за одним постоянным **Track Slot**, одной **Track Branch**, одним **Track Worker**, одним **Track Context** и одним **LockManifest** под контролем **Scope Guard**.
@@ -258,11 +317,11 @@ _Avoid_: telemetry log, trace dump
 
 ### 2. Планирование коллизий без пересечения файлов
 
-> **Разработчик:** «Почему два **TaskNode**, у которых в **Write Surface** входит один и тот же **Additive Registry**, попали в одну **Wave**, а две задачи с совершенно разными файлами в папке миграций развели по разным волнам?»
-> **Эксперт домена:** «**Additive Registry** допускает параллельные добавления, потому что на барьере их детерминированно сведёт **AST Registry Merger**. А папка миграций — это **Spine Bucket**: одновременное создание двух файлов в ней вызывает **Type-2 Collision** по номерам версий, поэтому ядро добавляет направленное **ConflictEdge**».
+> **Разработчик:** «Почему два **TaskNode**, у которых в **Write Surface** входит один и тот же **Additive Registry**, попали в одну **Wave**, а две задачи с разными по имени файлами в папке миграций развели по разным волнам?»
+> **Эксперт домена:** «**Additive Registry** допускает параллельные добавления, потому что на барьере их детерминированно сведёт **AST Registry Merger**. А папка миграций — это **Spine Bucket**: попадание её файлов в **Write Surface** разных задач создаёт риск **Type-2 Collision** по номерам версий, поэтому ядро добавляет направленное **ConflictEdge**».
 >
 > **Разработчик:** «А две задачи, затрагивающие совершенно разные **Standard Module**, которые даже не импортируют друг друга?»
-> **Эксперт домена:** «Они идут параллельно, если только обе не заявляют один и тот же **Namespace Token** — например, одинаковый флаг командной строки или HTTP-маршрут, что даёт ненаправленное **ConflictEdge**. А вот при общем **Standard Module** параллельный запуск допускается только при доказанной **Intra-File Function Isolation**».
+> **Эксперт домена:** «Они идут параллельно, если только обе не заявляют один и тот же **Namespace Token** — например, одинаковый флаг командной строки или HTTP-маршрут, что даёт ненаправленное **ConflictEdge**. А вот при общем **Standard Module** параллельный запуск допускается только при **Intra-File Function Isolation**».
 
 ### 3. Изоляция слотов и динамическая эскалация границ
 
@@ -275,7 +334,7 @@ _Avoid_: telemetry log, trace dump
 ### 4. Частичный барьерный мердж, восстановление и откат
 
 > **Разработчик:** «На **Barrier Checkpoint** прошёл **Pre-Merge AST Diff Gate**, и **Monotonic Status Merger** свёл **Status Tracker**, но общий **Checkpoint Quality Gate** упал. Мы теряем работу всех трёх треков?»
-> **Эксперт домена:** «Нет — от этого защищает **Partial Barrier Merge**. **Culprit Bisection** по очереди проверяет каждую **Track Branch** поверх чистой базы, фиксирует две здоровые ветки и изолирует сбойный **WaveTrack**».
+> **Эксперт домена:** «Нет — от этого защищает **Partial Barrier Merge**. **Culprit Bisection** последовательно повторно применяет каждую **Track Branch** поверх принятого здорового префикса, фиксирует здоровые ветки и изолирует сбойный **WaveTrack**».
 >
 > **Разработчик:** «А что станет с кодом, который уже успел написать сбойный **Track Worker**?»
 > **Эксперт домена:** «До сброса **Track Slot** ядро сохранит его коммиты в **Safety Backup Branch**, сбросит **TaskStatus** этого **TaskNode** и подложит **Barrier Feedback** в **Track Context** следующей **Wave**. Если бы мы отменили волну до слияния, это был бы **Wave Abort**; если бы баг всплыл *после* интеграции волны, мы выполнили бы **LIFO Wave Rollback**».
@@ -283,7 +342,7 @@ _Avoid_: telemetry log, trace dump
 ### 5. Упреждение скрытых дубликатов и внешние контракты
 
 > **Разработчик:** «Что если две задачи обе собираются с нуля написать новый хелпер нормализации путей? Функции ещё не существуют в коде, поэтому статический **Impact Radius** показывает ноль пересечений».
-> **Эксперт домена:** «В планируемом контуре Эпохи II каждая задача получает **TaskIntentVector** с описанием предлагаемых утилит и инвариантов. Опциональный **Intent Collision Classifier** сравнит эти паспорта и добавит упреждающее **ConflictEdge** — либо предложит вынести общий хелпер в **Wave 0** — ещё до запуска **Track Worker**».
+> **Эксперт домена:** «В планируемом контуре паспортов намерений каждая задача получает **TaskIntentVector** с описанием предлагаемых утилит и инвариантов. Опциональный **Intent Collision Classifier** сравнит эти паспорта и добавит упреждающее **ConflictEdge** — либо предложит вынести общий хелпер в **Wave 0** — ещё до запуска **Track Worker**».
 >
 > **Разработчик:** «А где живут бенчмарки моделей, выбор глубины рассуждений и аналитика затрат токенов?»
 > **Эксперт домена:** «За пределами этого ядра. Мы экспортируем **TaskStructuralSignals** в **WavePlan**, принимаем внешние решения о моделях через **Routing Override** (откатываясь на **EffortTier** лишь при его отсутствии) и записываем **Run Manifest** на барьере для внешних систем наблюдаемости».
@@ -295,7 +354,7 @@ _Avoid_: telemetry log, trace dump
 - **Смешение «Track» / «Worktree» (разрешено):** ранее одним словом называли три разных понятия. Разведено: **WaveTrack** — логическое назначение внутри одной **Wave**; **Track Slot** — постоянная физическая директория рабочей копии на диске; **Track Branch** — временная ветка контроля версий на время этой **Wave**.
 - **«Story» / «Ticket» / «Issue» против `TaskNode` (разрешено):** внешние **SDD Kit** называют единицы работы историями, тикетами или задачами, а в части сериализованных манифестов для обратной совместимости сохранены старые ключи. Внутри домена единственным каноническим термином является **TaskNode**.
 - **«Blast radius» против `Impact Radius` и `LockManifest` (разрешено):** ранее словосочетание перегружалось и для распространения изменений по графу вызовов, и для периметра блокировки записи. Разведено: **Impact Radius** — семантическая окрестность графа вызовов/импортов вокруг **Write Surface**; **LockManifest** (под контролем **Scope Guard**) — периметр допустимой записи внутри **Track Slot**.
-- **`Spine File` против `Spine Bucket` и `Additive Registry` (разрешено):** **Spine File** сериализует правки одного высокосвязного существующего файла; **Spine Bucket** сериализует создание *разных* новых файлов внутри одной последовательно нумеруемой директории; **Additive Registry** допускает конкурентные добавления в одной **Wave** со сведением через **AST Registry Merger**.
+- **`Spine File` против `Spine Bucket` и `Additive Registry` (разрешено):** **Spine File** сериализует правки одного высокосвязного существующего файла; **Spine Bucket** сериализует правки или создание *разных по имени* файлов внутри одного последовательно нумеруемого каталога; **Additive Registry** допускает конкурентные добавления в одной **Wave** со сведением через **AST Registry Merger**.
 - **`Type-2 Collision` против графового ребра по `Impact Radius` (разрешено):** пересечение по **Impact Radius** — лишь один из механизмов (преимущественно Класс A) внутри общей 8-классовой таксономии **Type-2 Collision** (Классы A–H), которая также включает **Spine Bucket**, **Namespace Token**, проверки **Pre-Merge AST Diff Gate** и предсказания **Intent Collision Classifier**.
 - **`Scope Escalation` против `Barrier Feedback` (разрешено):** **Scope Escalation** инициируется *самим **Track Worker** во время **Wave*** при блокировке со стороны **LockManifest** и разрешается на **Barrier Checkpoint**; **Barrier Feedback** формируется *ядром на **Barrier Checkpoint*** при отказе слияния, **Pre-Merge AST Diff Gate** или **Checkpoint Quality Gate**.
 - **`Wave Abort` против `LIFO Wave Rollback` (разрешено):** **Wave Abort** отменяет *ещё не слитую* **Wave** внутри **Track Slot**, не затрагивая главную ветку; **LIFO Wave Rollback** транзакционно откатывает последнюю *уже слитую* **Wave** на главной ветке с созданием **Safety Backup Branch** и сбросом **TaskStatus**.
