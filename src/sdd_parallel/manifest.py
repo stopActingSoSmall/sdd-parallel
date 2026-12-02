@@ -311,20 +311,36 @@ def harvest_wave_manifest(
                 rel_to_home = wt_path.resolve().relative_to(Path.home().resolve()).as_posix()
                 sanitized_path = f"~/{rel_to_home}"
             except Exception:
-                sanitized_path = f".worktrees/{track.track_id}"
+                sanitized_path = (
+                    f".worktrees/{track.track_id}"
+                    if fixed_slots
+                    else f".worktrees/wave-{wave_id}-{track.track_id}"
+                )
 
         # Branch name
-        branch_name = f"parallel/wave-{wave_id}-{track.track_id}"
+        fixed_branch = f"parallel/{track.track_id}"
+        dyn_branch = f"parallel/wave-{wave_id}-{track.track_id}"
+        primary_branch = fixed_branch if fixed_slots else dyn_branch
+        fallback_branch = dyn_branch if fixed_slots else fixed_branch
+
+        branch_name = primary_branch
         chk_branch = subprocess.run(
-            ["git", "rev-parse", "--verify", branch_name],
+            ["git", "rev-parse", "--verify", primary_branch],
             cwd=repo_root,
             capture_output=True,
             text=True,
             check=False,
         )
         if chk_branch.returncode != 0:
-            dyn_branch = f"parallel/wave-{wave_id}-{track.track_id}"
-            branch_name = dyn_branch
+            chk_fallback = subprocess.run(
+                ["git", "rev-parse", "--verify", fallback_branch],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if chk_fallback.returncode == 0:
+                branch_name = fallback_branch
 
         # Commit SHA
         commit_sha: str | None = None

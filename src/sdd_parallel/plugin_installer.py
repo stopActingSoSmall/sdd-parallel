@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from sdd_parallel import __version__
+
 
 def default_plugin_dir() -> Path:
     """Return standard Google Antigravity plugin installation directory."""
@@ -37,7 +39,7 @@ def install_plugin(
 
     plugin_manifest: dict[str, Any] = {
         "name": "sdd-parallel",
-        "version": "0.1.0",
+        "version": __version__,
         "description": (
             "SDD-agnostic multi-track parallel roadmap orchestrator with "
             "AST/CRG blast-radius locks and git worktree automation."

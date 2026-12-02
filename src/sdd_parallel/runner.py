@@ -220,8 +220,17 @@ def _create_default_invoker(
         effort: EffortTier | None,
         cwd: Path,
     ) -> subprocess.CompletedProcess[str]:
+        if h_norm not in {"antigravity", "claude-code", "codex"}:
+            raise ValueError(f"Unsupported harness: {harness}")
+
         env = dict(extra_env or {})
         env_full = {**dict(os.environ), **env} if env else None
+        effective_effort = effort or EffortTier.MEDIUM
+        resolved_model = (
+            model.strip()
+            if model and model.strip()
+            else AutopilotLauncher.resolve_model_for_effort(h_norm, effective_effort)
+        )
 
         if h_norm == "antigravity":
             argv = [
@@ -229,9 +238,9 @@ def _create_default_invoker(
                 "-p",
                 prompt,
                 "--model",
-                model or "flash",
+                resolved_model,
                 "--effort",
-                (effort.value if effort else "medium"),
+                effective_effort.value,
                 "--mode",
                 "auto",
                 "--output-format",
@@ -248,11 +257,11 @@ def _create_default_invoker(
                 "-p",
                 prompt,
                 "--model",
-                model or "claude-sonnet-4-6",
+                resolved_model,
                 "--output-format",
                 "json",
             ]
-        elif h_norm == "codex":
+        else:
             argv = [
                 "codex",
                 "exec",
@@ -260,11 +269,9 @@ def _create_default_invoker(
                 cwd.as_posix(),
                 "--trust",
                 "--model",
-                model or "codex-medium",
+                resolved_model,
                 prompt,
             ]
-        else:
-            raise ValueError(f"Unsupported harness: {harness}")
 
         return _run_harness_subprocess(
             argv,
@@ -408,8 +415,8 @@ class BoundedCyclicReviewPolicy:
             exit_code = 1
             iterations_used = 0
             error_msg = (
-                "BoundedCyclicReviewPolicy requires a configured reviewer_fn "
-                "(CLI reviewer wiring is scheduled in Task 34b)."
+                "BoundedCyclicReviewPolicy requires a configured reviewer_fn. "
+                "CLI reviewer wiring is not yet configured; provide reviewer_fn programmatically."
             )
         else:
             for k in range(1, self.max_iterations + 1):

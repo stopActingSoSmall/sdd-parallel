@@ -8,13 +8,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sdd_parallel.adapters import diagnose_multi_kit_coexistence, get_adapter
+from sdd_parallel.adapters import (
+    AmbiguousMultiKitError,
+    diagnose_multi_kit_coexistence,
+    get_adapter,
+)
 from sdd_parallel.ast_scanner import ASTHotspotScanner
 from sdd_parallel.autopilot import AutopilotLauncher
 from sdd_parallel.benchmark import (
@@ -41,7 +47,12 @@ from sdd_parallel.manifest import (
 from sdd_parallel.models import TaskNode, WavePlan
 from sdd_parallel.plugin_installer import install_plugin
 from sdd_parallel.scheduler import BSPWaveScheduler
-from sdd_parallel.status_merger import merge_sprint_status_files
+from sdd_parallel.status_merger import (
+    get_status_merger,
+    merge_beads_issues_jsonl,
+    merge_markdown_task_checklists,
+    merge_sprint_status_yaml,
+)
 from sdd_parallel.worktree import (
     LIFORollbackViolationError,
     WorktreeManager,
@@ -69,7 +80,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--kit",
         type=str,
         default="auto",
-        help="SDD kit adapter (auto, bmad, spec-kit, gsd, openspec, beads)",
+        help="SDD kit adapter (auto, bmad, spec-kit, gsd, openspec, beads, custom)",
     )
     p_plan.add_argument(
         "--include-done",
@@ -214,12 +225,18 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # merge-status
     p_mstat = sub.add_parser(
-        "merge-status", help="3-way deterministic merge for sprint-status.yaml"
+        "merge-status",
+        help="Monotonic 3-way merge for SDD status trackers (YAML, tasks.md, issues.jsonl)",
     )
-    p_mstat.add_argument("--base", type=Path, required=True, help="Base sprint-status.yaml")
-    p_mstat.add_argument("--ours", type=Path, required=True, help="Ours sprint-status.yaml")
-    p_mstat.add_argument("--theirs", type=Path, required=True, help="Theirs sprint-status.yaml")
-    p_mstat.add_argument("--out", type=Path, required=True, help="Output merged YAML path")
+    p_mstat.add_argument("--base", type=Path, required=True, help="Base status tracker file")
+    p_mstat.add_argument("--ours", type=Path, required=True, help="Ours status tracker file")
+    p_mstat.add_argument("--theirs", type=Path, required=True, help="Theirs status tracker file")
+    p_mstat.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="Output merged status tracker path",
+    )
 
     # check-lock
     p_lock = sub.add_parser("check-lock", help="Check if modifying a file is allowed in worktree")
@@ -350,6 +367,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Show paths in ~/.gemini/antigravity/worktrees/<Project>/<track>",
     )
     p_guide.add_argument(
+        "--dynamic-worktrees",
+        action="store_true",
+        help="Use dynamic wave-specific worktrees (wave-{W}-track-{id}) instead of permanent slots",
+    )
+    p_guide.add_argument(
         "--routing-file",
         type=Path,
         default=None,
@@ -366,7 +388,7 @@ def _build_parser() -> argparse.ArgumentParser:
         type=str,
         choices=["bmad", "spec-kit", "gsd", "openspec", "beads", "custom", "all"],
         default="bmad",
-        help="Target SDD kit framework to demonstrate (or 'all' for complete 5-kit validation)",
+        help="Target SDD kit framework to demonstrate (or 'all' for complete multi-kit validation)",
     )
     p_demo.add_argument(
         "--keep-temp",
@@ -417,7 +439,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--kit",
         type=str,
         default="auto",
-        help="SDD kit adapter (auto, bmad, spec-kit, gsd, openspec, beads)",
+        help="SDD kit adapter (auto, bmad, spec-kit, gsd, openspec, beads, custom)",
     )
     p_bench.add_argument(
         "--demo",
@@ -518,6 +540,7 @@ def render_run_guide(
     plan: WavePlan,
     wave_number: int,
     antigravity_layout: bool = False,
+    fixed_slots: bool = True,
 ) -> str:
     """Render operator instructions for Two-Stage Assisted wave execution."""
     target_wave = next((w for w in plan.waves if w.wave_number == wave_number), None)
@@ -536,13 +559,13 @@ def render_run_guide(
     _, adapter = get_adapter(repo_root, kit=plan.sdd_kit)
     for track in target_wave.tracks:
         tasks_str = ", ".join(track.task_ids)
+        slot_name = (
+            track.track_id if fixed_slots else f"wave-{wave_number}-{track.track_id}"
+        )
         if antigravity_layout:
-            wt_path = (
-                default_antigravity_worktrees_dir(repo_root.name)
-                / f"wave-{wave_number}-{track.track_id}"
-            )
+            wt_path = default_antigravity_worktrees_dir(repo_root.name) / slot_name
         else:
-            wt_path = repo_root / ".worktrees" / f"wave-{wave_number}-{track.track_id}"
+            wt_path = repo_root / ".worktrees" / slot_name
 
         worker_cmd = adapter.render_worker_command(track)
 
@@ -637,6 +660,8 @@ def _load_or_compute_repo_plan(
                     live_ids = {t.id for t in adapter.load_tasks(include_done=False)}
                     if not (live_ids - set(loaded.scheduled_task_ids)):
                         return loaded
+        except AmbiguousMultiKitError:
+            raise
         except Exception:
             pass
 
@@ -652,6 +677,14 @@ def _load_or_compute_repo_plan(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    try:
+        return _run_cli(args)
+    except AmbiguousMultiKitError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+def _run_cli(args: argparse.Namespace) -> int:
 
     if args.command == "plan":
         repo_root: Path = args.repo.resolve()
@@ -814,6 +847,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 fixed_slots=fixed_slots,
             )
             manifest_path = save_wave_manifest(repo_root, manifest)
+        except AmbiguousMultiKitError:
+            raise
         except (RuntimeError, ValueError, LIFORollbackViolationError) as exc:
             err_payload = {
                 "status": "error",
@@ -887,6 +922,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 strict_gates=args.strict_gates,
                 partial_merge=use_partial_merge,
             )
+        except AmbiguousMultiKitError:
+            raise
         except (RuntimeError, ValueError, LIFORollbackViolationError) as exc:
             err_payload = {
                 "status": "error",
@@ -926,13 +963,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "merge-status":
-        merge_sprint_status_files(
-            base_path=args.base,
-            ours_path=args.ours,
-            theirs_path=args.theirs,
-            output_path=args.out,
+        out_path: Path = args.out
+        base_path: Path = args.base
+        ours_path: Path = args.ours
+        theirs_path: Path = args.theirs
+        merger_fn = (
+            get_status_merger(out_path.as_posix())
+            or get_status_merger(base_path.as_posix())
         )
-        print(f"Merged sprint-status.yaml written to {args.out}")
+        if merger_fn is None:
+            suffixes = {out_path.suffix.lower(), base_path.suffix.lower()}
+            if ".jsonl" in suffixes:
+                merger_fn = merge_beads_issues_jsonl
+            elif ".md" in suffixes:
+                merger_fn = merge_markdown_task_checklists
+            else:
+                merger_fn = merge_sprint_status_yaml
+        merged_text = merger_fn(
+            base_path.read_text(encoding="utf-8-sig"),
+            ours_path.read_text(encoding="utf-8-sig"),
+            theirs_path.read_text(encoding="utf-8-sig"),
+        )
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_out = out_path.parent / f".tmp-{out_path.name}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        try:
+            tmp_out.write_text(merged_text, encoding="utf-8")
+            os.replace(tmp_out, out_path)
+        finally:
+            tmp_out.unlink(missing_ok=True)
+        print(f"Merged {out_path.name} written to {out_path}")
         return 0
 
     if args.command == "check-lock":
@@ -1001,8 +1060,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                         "status": "error",
                         "policy": "cyclic-review",
                         "error": (
-                            "BoundedCyclicReviewPolicy requires a configured reviewer_fn "
-                            "(CLI reviewer wiring is scheduled in Task 34b)."
+                            "BoundedCyclicReviewPolicy requires a configured reviewer_fn. "
+                            "CLI reviewer wiring is not yet configured; provide reviewer_fn "
+                            "programmatically."
                         ),
                     },
                     indent=2,
@@ -1067,6 +1127,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 to_commit=args.to_commit,
                 kit=args.kit,
             )
+        except AmbiguousMultiKitError:
+            raise
         except (RuntimeError, ValueError, LIFORollbackViolationError) as exc:
             err_payload = {
                 "status": "error",
@@ -1107,6 +1169,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             plan=plan,
             wave_number=args.wave,
             antigravity_layout=args.antigravity_layout,
+            fixed_slots=not getattr(args, "dynamic_worktrees", False),
         )
         print(guide_md)
         return 0

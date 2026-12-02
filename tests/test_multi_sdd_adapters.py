@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from sdd_parallel.adapters import (
+    AmbiguousMultiKitError,
     BeadsAdapter,
     BMADAdapter,
     GSDHijackAdapter,
@@ -20,6 +21,7 @@ from sdd_parallel.adapters import (
     get_adapter,
 )
 from sdd_parallel.ast_scanner import ASTHotspotScanner
+from sdd_parallel.cli import main
 from sdd_parallel.crg_sidecar import CRGSidecarAdapter
 from sdd_parallel.demo import _DEMO_KIT_TASKS, create_demo_repository
 from sdd_parallel.hooks.blast_radius_guard import evaluate_tool_access
@@ -2023,5 +2025,75 @@ def test_gsd_openspec_speckit_exact_scoped_rollback(tmp_path: Path) -> None:
         "- [ ] T001 Invoice\n- [ ] T002 Webhook\n"
     )
     assert (f_rep / "tasks.md").read_text(encoding="utf-8") == "- [x] T001 Report\n"
+
+
+def test_get_adapter_auto_fails_closed_on_multiple_active_kits(tmp_path: Path) -> None:
+    """get_adapter(..., kit='auto') fails closed when >=2 SDD kits have unfinished tasks."""
+    import io
+    from contextlib import redirect_stderr
+
+    repo_dir = tmp_path / "ambiguous_repo"
+    repo_dir.mkdir(parents=True)
+
+    # 1. Active BMAD backlog
+    impl_dir = repo_dir / "_bmad-output" / "implementation-artifacts"
+    plan_dir = repo_dir / "_bmad-output" / "planning-artifacts"
+    impl_dir.mkdir(parents=True)
+    plan_dir.mkdir(parents=True)
+    sprint_file = impl_dir / "sprint-status.yaml"
+    sprint_file.write_text(
+        "development_status:\n  1-1-auth: ready-for-dev\n",
+        encoding="utf-8",
+    )
+    (plan_dir / "epics.md").write_text(
+        "## Epic 1\n### Story 1-1: Auth\nFiles: `src/auth.py`\n",
+        encoding="utf-8",
+    )
+
+    # 2. Active Spec Kit backlog
+    spec_dir = repo_dir / ".specify" / "specs" / "001-feat"
+    mem_dir = repo_dir / ".specify" / "memory"
+    spec_dir.mkdir(parents=True)
+    mem_dir.mkdir(parents=True)
+    (mem_dir / "constitution.md").write_text("# Constitution\n", encoding="utf-8")
+    (spec_dir / "tasks.md").write_text(
+        "# Tasks\n- [ ] T001 Core feat in `src/feat.py`\n",
+        encoding="utf-8",
+    )
+
+    (repo_dir / "src").mkdir()
+    (repo_dir / "src" / "auth.py").write_text("x = 1\n", encoding="utf-8")
+    (repo_dir / "src" / "feat.py").write_text("y = 2\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=repo_dir, check=True)
+    subprocess.run(["git", "config", "user.email", "test@local"], cwd=repo_dir, check=True)
+    subprocess.run(["git", "config", "user.name", "Tester"], cwd=repo_dir, check=True)
+    subprocess.run(["git", "add", "."], cwd=repo_dir, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo_dir, check=True)
+
+    with pytest.raises(AmbiguousMultiKitError) as exc_info:
+        get_adapter(repo_dir, kit="auto")
+    err_msg = str(exc_info.value)
+    assert "bmad (1 open task)" in err_msg
+    assert "spec-kit (1 open task)" in err_msg
+    assert "--kit" in err_msg
+    assert "default_kit" in err_msg
+
+    # CLI exits cleanly with code 1 and no raw traceback
+    err_buf = io.StringIO()
+    with redirect_stderr(err_buf):
+        rc_auto = main(["plan", "--repo", str(repo_dir)])
+    assert rc_auto == 1
+    stderr_txt = err_buf.getvalue()
+    assert "Traceback" not in stderr_txt
+    assert "Ambiguous SDD kit auto-detection" in stderr_txt
+
+    # Explicit --kit bypasses ambiguity guard cleanly
+    assert main(["plan", "--repo", str(repo_dir), "--kit", "spec-kit", "--dry-run"]) == 0
+
+    # When only 1 kit retains active tasks, kit='auto' resolves it automatically
+    sprint_file.write_text("development_status:\n  1-1-auth: done\n", encoding="utf-8")
+    kit_name, adapter = get_adapter(repo_dir, kit="auto")
+    assert kit_name == "spec-kit"
+    assert isinstance(adapter, SpecKitAdapter)
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from sdd_parallel import __version__
 from sdd_parallel.autopilot import AutopilotLauncher, extract_session_id_from_stdout
 from sdd_parallel.cli import main
 from sdd_parallel.models import EffortTier, TaskNode
@@ -276,4 +277,22 @@ def test_extract_session_id_from_stdout() -> None:
     assert extract_session_id_from_stdout("   \n  ") is None
     assert extract_session_id_from_stdout("plain text stdout without json") is None
     assert extract_session_id_from_stdout('{"status": "ok"}') is None
+
+
+def test_install_plugin_uses_package_version(tmp_path: Path) -> None:
+    """Verify plugin.json version dynamically matches sdd_parallel.__version__."""
+    target = tmp_path / "plugins" / "sdd-parallel"
+    manifest_paths = install_plugin(target_dir=target)
+    plugin_data = json.loads(Path(manifest_paths["plugin_json"]).read_text(encoding="utf-8"))
+    assert plugin_data["version"] == __version__
+
+
+def test_resources_skill_uses_openspec_apply_v2() -> None:
+    """Verify packaged resources/SKILL.md uses /openspec-apply instead of /opsx:apply."""
+    repo_root = Path(__file__).resolve().parent.parent
+    skill_path = repo_root / "src" / "sdd_parallel" / "resources" / "SKILL.md"
+    assert skill_path.is_file()
+    content = skill_path.read_text(encoding="utf-8")
+    assert "/openspec-apply" in content
+    assert "/opsx:apply" not in content
 

@@ -814,3 +814,80 @@ def test_cyclic_policy_rejects_missing_reviewer_nonzero_executor_and_exhausted_p
     )
 
 
+def test_cyclic_review_cli_error_has_no_internal_task_leak(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify cyclic-review errors omit internal roadmap IDs and invoker resolves effort models."""
+    from sdd_parallel.autopilot import AutopilotLauncher
+    from sdd_parallel.runner import _create_default_invoker
+
+    # 1. Policy error message has no internal Task 34b leak
+    res_no_rev = BoundedCyclicReviewPolicy().execute(
+        TrackExecutionContext(
+            repo_root=tmp_path,
+            worktree_path=tmp_path / "track-leak",
+            wave_number=1,
+            track=WaveTrack(track_id="track-a", task_ids=["T-1"], effort=EffortTier.MEDIUM),
+            reviewer_fn=None,
+        )
+    )
+    assert "Task 34b" not in (res_no_rev.error_message or "")
+    assert (
+        "CLI reviewer wiring is not yet configured; provide reviewer_fn programmatically."
+        in (res_no_rev.error_message or "")
+    )
+
+    # 2. CLI autopilot --execute --policy cyclic-review omits Task 34b
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@test.com"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Test Runner"], cwd=tmp_path, check=True)
+    spec_dir = tmp_path / "specs" / "001-feat"
+    spec_dir.mkdir(parents=True)
+    (spec_dir / "tasks.md").write_text("- [ ] T001 Task in `src/a.py`\n", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("a = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=tmp_path, check=True)
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        rc = main(
+            [
+                "autopilot",
+                "--repo",
+                str(tmp_path),
+                "--kit",
+                "spec-kit",
+                "--wave",
+                "1",
+                "--execute",
+                "--policy",
+                "cyclic-review",
+            ]
+        )
+    assert rc == 1
+    payload = json.loads(buf.getvalue())
+    assert "Task 34b" not in payload["error"]
+    assert "CLI reviewer wiring is not yet configured" in payload["error"]
+
+    # 3. _create_default_invoker delegates fallback model resolution to AutopilotLauncher
+    captured_argvs: list[list[str]] = []
+
+    def fake_run(
+        argv: list[str], cwd: Path, env: Any, timeout_seconds: float
+    ) -> subprocess.CompletedProcess[str]:
+        captured_argvs.append(list(argv))
+        return subprocess.CompletedProcess(args=argv, returncode=0, stdout="{}", stderr="")
+
+    monkeypatch.setattr("sdd_parallel.runner._run_harness_subprocess", fake_run)
+    for harness, effort in (
+        ("antigravity", EffortTier.HIGH),
+        ("claude-code", EffortTier.LOW),
+        ("codex", EffortTier.MEDIUM),
+    ):
+        inv = _create_default_invoker(harness, timeout_seconds=10.0)
+        inv("prompt", None, effort, tmp_path)
+        expected_model = AutopilotLauncher.resolve_model_for_effort(harness, effort)
+        assert expected_model in captured_argvs[-1]
+
+

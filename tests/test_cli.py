@@ -45,10 +45,185 @@ def test_render_run_guide_formats_markdown_table_and_commands(tmp_path: Path) ->
     assert "| `track-b` | `11-3` | `medium` |" in guide_local
     assert "`/bmad-build 11-2`" in guide_local
     assert "`/bmad-build 11-3`" in guide_local
-    assert ".worktrees/wave-1-track-a" in guide_local
+    assert ".worktrees/track-a" in guide_local
+
+    guide_dynamic = render_run_guide(
+        tmp_path, plan, wave_number=1, antigravity_layout=False, fixed_slots=False
+    )
+    assert ".worktrees/wave-1-track-a" in guide_dynamic
 
     guide_ag = render_run_guide(tmp_path, plan, wave_number=1, antigravity_layout=True)
     assert "worktrees" in guide_ag
+
+
+def test_render_run_guide_default_fixed_slots_and_dynamic_flag(tmp_path: Path) -> None:
+    """Verify render_run_guide and CLI run-guide honor fixed_slots=True and --dynamic-worktrees."""
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@test.com"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Test Runner"], cwd=tmp_path, check=True)
+
+    spec_dir = tmp_path / "specs" / "001-feat"
+    spec_dir.mkdir(parents=True)
+    (spec_dir / "tasks.md").write_text(
+        "- [ ] T001 Alpha in `src/a.py`\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("a = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=tmp_path, check=True)
+
+    plan = WavePlan(
+        sdd_kit="spec-kit",
+        waves=[
+            Wave(
+                wave_number=1,
+                tracks=[
+                    WaveTrack(track_id="track-a", task_ids=["T001"], effort=EffortTier.MEDIUM)
+                ],
+            )
+        ],
+        edges=[],
+    )
+    fixed_md = render_run_guide(tmp_path, plan, wave_number=1, fixed_slots=True)
+    assert ".worktrees/track-a" in fixed_md
+    assert ".worktrees/wave-1-track-a" not in fixed_md
+
+    dynamic_md = render_run_guide(tmp_path, plan, wave_number=1, fixed_slots=False)
+    assert ".worktrees/wave-1-track-a" in dynamic_md
+
+    buf_default = io.StringIO()
+    with redirect_stdout(buf_default):
+        rc_def = main(["run-guide", "--repo", str(tmp_path), "--wave", "1", "--kit", "spec-kit"])
+    assert rc_def == 0
+    assert ".worktrees/track-a" in buf_default.getvalue()
+    assert ".worktrees/wave-1-track-a" not in buf_default.getvalue()
+
+    buf_dyn = io.StringIO()
+    with redirect_stdout(buf_dyn):
+        rc_dyn = main(
+            [
+                "run-guide",
+                "--repo",
+                str(tmp_path),
+                "--wave",
+                "1",
+                "--kit",
+                "spec-kit",
+                "--dynamic-worktrees",
+            ]
+        )
+    assert rc_dyn == 0
+    assert ".worktrees/wave-1-track-a" in buf_dyn.getvalue()
+
+
+def test_cli_merge_status_polymorphic_markdown_and_jsonl(tmp_path: Path) -> None:
+    """Verify merge-status dispatches polymorphically for tasks.md, issues.jsonl, and YAML."""
+    # 1. Markdown tasks.md checklists
+    md_dir = tmp_path / "md"
+    md_dir.mkdir()
+    md_base = md_dir / "base.md"
+    md_ours = md_dir / "ours.md"
+    md_theirs = md_dir / "theirs.md"
+    md_out = md_dir / "tasks.md"
+    md_base.write_text("# Tasks\n- [ ] T001 One\n- [ ] T002 Two\n", encoding="utf-8")
+    md_ours.write_text("# Tasks\n- [x] T001 One\n- [ ] T002 Two\n", encoding="utf-8")
+    md_theirs.write_text("# Tasks\n- [ ] T001 One\n- [x] T002 Two\n", encoding="utf-8")
+
+    rc_md = main(
+        [
+            "merge-status",
+            "--base",
+            str(md_base),
+            "--ours",
+            str(md_ours),
+            "--theirs",
+            str(md_theirs),
+            "--out",
+            str(md_out),
+        ]
+    )
+    assert rc_md == 0
+    merged_md = md_out.read_text(encoding="utf-8")
+    assert "- [x] T001 One" in merged_md
+    assert "- [x] T002 Two" in merged_md
+
+    # 2. Beads .beads/issues.jsonl
+    beads_dir = tmp_path / ".beads"
+    beads_dir.mkdir()
+    bd_base = beads_dir / "base.jsonl"
+    bd_ours = beads_dir / "ours.jsonl"
+    bd_theirs = beads_dir / "theirs.jsonl"
+    bd_out = beads_dir / "issues.jsonl"
+    bd_base.write_text(
+        json.dumps({"id": "bd-1", "status": "open"})
+        + "\n"
+        + json.dumps({"id": "bd-2", "status": "open"})
+        + "\n",
+        encoding="utf-8",
+    )
+    bd_ours.write_text(
+        json.dumps({"id": "bd-1", "status": "closed"})
+        + "\n"
+        + json.dumps({"id": "bd-2", "status": "open"})
+        + "\n",
+        encoding="utf-8",
+    )
+    bd_theirs.write_text(
+        json.dumps({"id": "bd-1", "status": "open"})
+        + "\n"
+        + json.dumps({"id": "bd-2", "status": "in_progress"})
+        + "\n",
+        encoding="utf-8",
+    )
+
+    rc_bd = main(
+        [
+            "merge-status",
+            "--base",
+            str(bd_base),
+            "--ours",
+            str(bd_ours),
+            "--theirs",
+            str(bd_theirs),
+            "--out",
+            str(bd_out),
+        ]
+    )
+    assert rc_bd == 0
+    merged_records = {
+        json.loads(line)["id"]: json.loads(line)["status"]
+        for line in bd_out.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    }
+    assert merged_records == {"bd-1": "closed", "bd-2": "in_progress"}
+
+    # 3. YAML sprint-status.yaml fallback
+    yml_dir = tmp_path / "yml"
+    yml_dir.mkdir()
+    yml_base = yml_dir / "base.yaml"
+    yml_ours = yml_dir / "ours.yaml"
+    yml_theirs = yml_dir / "theirs.yaml"
+    yml_out = yml_dir / "sprint-status.yaml"
+    yml_base.write_text("development_status:\n  1-1: ready-for-dev\n", encoding="utf-8")
+    yml_ours.write_text("development_status:\n  1-1: done\n", encoding="utf-8")
+    yml_theirs.write_text("development_status:\n  1-1: in-progress\n", encoding="utf-8")
+
+    rc_yml = main(
+        [
+            "merge-status",
+            "--base",
+            str(yml_base),
+            "--ours",
+            str(yml_ours),
+            "--theirs",
+            str(yml_theirs),
+            "--out",
+            str(yml_out),
+        ]
+    )
+    assert rc_yml == 0
+    assert "1-1: done" in yml_out.read_text(encoding="utf-8")
 
 
 def test_cli_run_guide_execution(tmp_path: Path) -> None:
