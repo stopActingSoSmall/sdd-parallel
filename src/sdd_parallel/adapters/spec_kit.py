@@ -50,7 +50,7 @@ _EFFORT_RE = re.compile(
 
 
 class SpecKitAdapter:
-    """Read-Only ACL for GitHub Spec Kit (.specify/ or specs/)."""
+    """Bidirectional Kit Adapter (read-only ingestion + scoped rollback/state sync) for Spec Kit."""
 
     kit_id: str = "spec-kit"
 

@@ -26,7 +26,7 @@ _PREFIX_PATH_RE = re.compile(
 
 
 class BeadsAdapter:
-    """Read-Only ACL for Steve Yegge's Beads DAG issue tracker (.beads/issues.jsonl)."""
+    """Bidirectional Kit Adapter (read-only ingestion + scoped rollback/state sync) for Beads."""
 
     kit_id: str = "beads"
 

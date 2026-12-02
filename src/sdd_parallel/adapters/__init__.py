@@ -17,6 +17,22 @@ from sdd_parallel.adapters.spec_kit import SpecKitAdapter
 from sdd_parallel.models import TaskNode, Wave, WaveTrack
 
 
+class AmbiguousMultiKitError(ValueError):
+    """Raised when kit='auto' detects two or more SDD kits with unfinished tasks."""
+
+    def __init__(self, active_kits: Sequence[tuple[str, int]]) -> None:
+        self.active_kits: tuple[tuple[str, int], ...] = tuple(active_kits)
+        details = ", ".join(
+            f"{kit_id} ({count} open task{'s' if count != 1 else ''})"
+            for kit_id, count in self.active_kits
+        )
+        super().__init__(
+            f"Ambiguous SDD kit auto-detection: multiple SDD kits contain unfinished tasks: "
+            f"{details}. Pass '--kit <name>' explicitly or set 'default_kit' in "
+            ".parallel-config.json."
+        )
+
+
 class SDDAdapterProtocol(Protocol):
     """Common adapter contract across all SDD kits."""
 
@@ -144,18 +160,22 @@ def get_adapter(repo_root: Path, kit: str = "auto") -> tuple[str, SDDAdapterProt
         else:
             detected = detect_sdd_kits(root)
             if len(detected) > 1:
-                # Select the first detected kit that has active (non-done) tasks
-                selected: str | None = None
+                # Inspect all detected kits with unfinished tasks; fail closed if >= 2 are active
+                active_kits: list[tuple[str, int]] = []
                 for cand in detected:
                     _, cand_adapter = _instantiate_adapter(cand, root)
                     try:
                         active_tasks = cand_adapter.load_tasks(include_done=False)
                         if len(active_tasks) > 0:
-                            selected = cand
-                            break
+                            active_kits.append((cand, len(active_tasks)))
                     except Exception:
                         continue
-                normalized = selected if selected is not None else detected[0]
+                if len(active_kits) >= 2:
+                    raise AmbiguousMultiKitError(active_kits)
+                if len(active_kits) == 1:
+                    normalized = active_kits[0][0]
+                else:
+                    normalized = detected[0]
             elif len(detected) == 1:
                 normalized = detected[0]
             else:
@@ -166,6 +186,7 @@ def get_adapter(repo_root: Path, kit: str = "auto") -> tuple[str, SDDAdapterProt
 
 __all__ = [
     "ADAPTER_REGISTRY",
+    "AmbiguousMultiKitError",
     "BMADAdapter",
     "BeadsAdapter",
     "CustomManifestAdapter",

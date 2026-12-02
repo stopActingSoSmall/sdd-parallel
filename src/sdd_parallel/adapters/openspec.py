@@ -30,7 +30,7 @@ _LIST_ITEM_RE = re.compile(r"^\s*-\s*[\"']?([^\"']+)[\"']?\s*$")
 
 
 class OpenSpecAdapter:
-    """Read-Only ACL for Fission-AI OpenSpec (openspec/changes/<change-id>/)."""
+    """Bidirectional Kit Adapter (read-only ingestion + scoped rollback/state sync) for OpenSpec."""
 
     kit_id: str = "openspec"
 

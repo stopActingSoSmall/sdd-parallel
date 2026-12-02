@@ -68,7 +68,7 @@ class _StoryHints:
 
 
 class BMADAdapter:
-    """Read-Only Anti-Corruption Layer for BMAD Method v6/v7 artifacts."""
+    """Bidirectional Kit Adapter (read-only ingestion + scoped rollback/state sync) for BMAD."""
 
     kit_id: str = "bmad"
 

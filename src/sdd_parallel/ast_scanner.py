@@ -749,7 +749,11 @@ class ASTHotspotScanner:
         tasks: Sequence[TaskNode],
         extra_texts: dict[str, str] | None = None,
     ) -> dict[str, list[str]]:
-        """Enrich write_files across a collection of tasks from mentioned AST symbols."""
+        """Enrich write_files, impact_files, and namespace_tokens across tasks.
+
+        Applies the Target-Write vs Context-Read invariant: resolved AST symbols populate
+        write_files only when a task's write surface is empty, otherwise enriching impact_files.
+        """
         if not self._symbols_to_files:
             self.scan()
         texts = extra_texts or {}
