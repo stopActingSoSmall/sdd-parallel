@@ -475,3 +475,107 @@ def test_knowledge_graph_and_progressive_disclosure_integrity() -> None:
     assert not findings, f"Knowledge graph integrity violations detected: {findings}"
 
 
+def test_glossary_code_anchors_clean() -> None:
+    """Verify EN <-> RU Code: slot parity and AST symbol existence on live repository."""
+    import sys
+
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    import scripts.drift_sentinel as sentinel
+
+    findings = sentinel.check_glossary_code_anchors(repo_root)
+    assert not findings, f"Unexpected glossary Code: anchor findings: {findings}"
+
+
+def test_glossary_code_anchors_detects_en_ru_mismatch(tmp_path: Path) -> None:
+    """Verify check_glossary_code_anchors fails when EN and RU Code: lines differ."""
+    import sys
+
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    import scripts.drift_sentinel as sentinel
+
+    (tmp_path / "src" / "sdd_parallel").mkdir(parents=True)
+    (tmp_path / "src" / "sdd_parallel" / "models.py").write_text(
+        "class TaskNode:\n    pass\nclass WaveTrack:\n    pass\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "GLOSSARY.md").write_text(
+        "# Glossary\n\n## Language\n\n**TaskNode**:\nCanonical unit.\nCode: `TaskNode`\n",
+        encoding="utf-8",
+    )
+    ru_dir = tmp_path / "docs" / "i18n" / "ru"
+    ru_dir.mkdir(parents=True)
+    (ru_dir / "GLOSSARY.md").write_text(
+        "# Глоссарий\n\n## Словарь\n\n**TaskNode**:\nКаноническая единица.\nCode: `WaveTrack`\n",
+        encoding="utf-8",
+    )
+
+    findings = sentinel.check_glossary_code_anchors(tmp_path)
+    assert any("Code: slot mismatch" in f.summary and f.is_critical for f in findings)
+
+
+def test_glossary_code_anchors_detects_missing_symbol(tmp_path: Path) -> None:
+    """Verify check_glossary_code_anchors fails when Code: references a non-existent symbol."""
+    import sys
+
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    import scripts.drift_sentinel as sentinel
+
+    (tmp_path / "src" / "sdd_parallel").mkdir(parents=True)
+    (tmp_path / "src" / "sdd_parallel" / "models.py").write_text(
+        "class TaskNode:\n    pass\n",
+        encoding="utf-8",
+    )
+    glossary_body = (
+        "# Glossary\n\n## Language\n\n**TaskNode**:\nCanonical unit.\n"
+        "Code: `NonExistentGhostSymbol`\n"
+    )
+    (tmp_path / "GLOSSARY.md").write_text(glossary_body, encoding="utf-8")
+    ru_dir = tmp_path / "docs" / "i18n" / "ru"
+    ru_dir.mkdir(parents=True)
+    (ru_dir / "GLOSSARY.md").write_text(glossary_body, encoding="utf-8")
+
+    findings = sentinel.check_glossary_code_anchors(tmp_path)
+    assert any("Unresolved Code anchor" in f.summary and f.is_critical for f in findings)
+
+
+def test_drift_sentinel_release_mode_enforces_tier2_locales(tmp_path: Path) -> None:
+    """Verify Tier-2 glossary locales are skipped by default and enforced under release=True."""
+    import sys
+
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    import scripts.drift_sentinel as sentinel
+
+    en_text = "# Glossary\n\n## Language\n\n**TaskNode**:\nUnit.\nCode: `TaskNode`\n"
+    (tmp_path / "GLOSSARY.md").write_text(en_text, encoding="utf-8")
+
+    ru_dir = tmp_path / "docs" / "i18n" / "ru"
+    ru_dir.mkdir(parents=True)
+    (ru_dir / "GLOSSARY.md").write_text(
+        "# Глоссарий\n\n## Словарь\n\n**TaskNode**:\nЕдиница.\nCode: `TaskNode`\n",
+        encoding="utf-8",
+    )
+
+    zh_dir = tmp_path / "docs" / "i18n" / "zh-CN"
+    zh_dir.mkdir(parents=True)
+    (zh_dir / "GLOSSARY.md").write_text(
+        "# 术语表\n\n## 语言\n\n**WrongTerm**:\nUnit.\n",
+        encoding="utf-8",
+    )
+
+    non_release_findings = sentinel.check_i18n_parity(tmp_path, release=False)
+    assert not non_release_findings, (
+        f"Expected Tier-2 ignored without --release: {non_release_findings}"
+    )
+
+    release_findings = sentinel.check_i18n_parity(tmp_path, release=True)
+    assert any("zh-CN/GLOSSARY.md" in f.summary and f.is_critical for f in release_findings)
+
+
