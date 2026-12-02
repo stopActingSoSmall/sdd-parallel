@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-02
+
+### Conceptual Highlights (Before → After)
+- **Fail-Closed `Intra-File Function Isolation`:** Previously, `BSPWaveScheduler._has_isolated_function_scope()` fell back to string comparison of `shared_function_notes` when `ast_scanner is None`, allowing unverified concurrent edits in the same `Standard Module`; now it fails closed (`False`) whenever an `ASTHotspotScanner` is unavailable.
+- **`Culprit Isolation` Symbol & Domain Alignment:** Previously, `WorktreeManager._isolate_culprit_tracks_by_bisection()` and documentation referred to sequential greedy prefix replay as `Culprit Bisection`; now both the internal method (`_isolate_culprit_tracks_sequentially()`) and canonical documentation use **`Culprit Isolation`** across all 7 locales while keeping external wire keys stable.
+- **Ubiquitous Language Governance & Code-Anchor Sentinel:** `GLOSSARY.md` (EN + RU) now enforces structured slots (`Definition`, `Rule:`, conditional `_Avoid_:`, and `Code:` symbol anchors) with AST verification against `src/sdd_parallel/` and dual-tier parity checks (`--release` enforces all 7 locales).
+- **Public Design Q&A (`docs/DESIGN_QA.md`):** Added bilingual EN + RU architectural Q&A cards grounded strictly in `GLOSSARY.md` and `ARCHITECTURE.md` with automated H2/H3 parity and public/private contour isolation tests.
+
+### Added
+- **Public Design Q&A (`docs/DESIGN_QA.md`, `docs/i18n/ru/DESIGN_QA.md`):** 4 thematic sections (`Planning & 8-Class Collision Defense`, `Workspace Isolation & Runtime Guards`, `Barrier Merge, Recovery & Rollback`, `Core Boundaries & External Contracts`) with 16 Q&A cards linked to `ARCHITECTURE.md` and `Code:` anchors.
+- **Delta & Code-Anchor Gates (`scripts/verify_delta.py`, `scripts/drift_sentinel.py`):** Added `check_glossary_code_anchors()`, AST symbol index validation (`_build_src_symbol_index()`), `check_temporal_and_contour_purity()`, `--release` dual-tier locale enforcement, and `test_public_design_qa_parity_and_opsec()`.
+
+### Changed & Hardened
+- **`scheduler.py` (`BSPWaveScheduler._has_isolated_function_scope`):** Enforces strict `fail-closed` (`False`) when `self.ast_scanner is None` instead of accepting raw string differences.
+- **`worktree.py` (`WorktreeManager._isolate_culprit_tracks_sequentially`):** Renamed from `_isolate_culprit_tracks_by_bisection` to match the sequential prefix replay implementation.
+- **7-Locale Documentation Sync:** Aligned `GLOSSARY.md` and `ARCHITECTURE.md` across EN, RU, zh-CN, es, pt-BR, ja, and ko with **`Culprit Isolation`**, AST-verified `Code:` anchors, and neutral `*(Planned)*` annotations.
+
 ## [0.2.3] - 2026-11-26
 
 ### Conceptual Highlights (Before → After)

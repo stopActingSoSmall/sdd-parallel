@@ -177,9 +177,9 @@ _Avoid_: text merger, regex merger
 健全な **Track Branch** のコミットをメインブランチへ段階的に着地させつつ、失敗した **WaveTrack** 割り当てを健全な兄弟作業を破棄することなく隔離・延期するバリア統合モード。
 _Avoid_: best-effort merge, cherry-pick
 
-**Culprit Bisection**:
-クリーンなベースに対して候補 **Track Branch** のコミットを個別にテストすることで、結合後の **Checkpoint Quality Gate** を破壊した特定の **WaveTrack** を特定する、**Barrier Checkpoint** における決定論的分離手順。
-_Avoid_: git bisect, random retry
+**Culprit Isolation**:
+受け入れられた健全なプレフィックスに対して候補 **Track Branch** のマージを順次リプレイすることで、結合後の **Checkpoint Quality Gate** を破壊した特定の **WaveTrack** を特定する、**Barrier Checkpoint** における決定論的分離手順。
+_Avoid_: culprit bisection, git bisect, random retry
 
 **Barrier Feedback**:
 **WaveTrack** が **Barrier Checkpoint**（マージ時、**Pre-Merge AST Diff Gate**、または **Checkpoint Quality Gate**）で失敗した際にコアが出力する構造化診断ペイロード。失敗ステージ、エラー出力、および次の **Wave** の **Track Context** へ注入するための **Safety Backup Branch** 参照を記録する。
@@ -212,11 +212,11 @@ _Avoid_: token estimate, cost score
 _Avoid_: internal router config, model map
 
 **TaskIntentVector**:
-*(Epoch II 計画)* コードを1行も書く前に **TaskNode** の仕様から抽出される構造化された意味的意図パスポート。提案された新規ユーティリティ、変更される振る舞い不変条件、宣言された **Namespace Token** エントリ、および共有ランタイムリソースを捕捉する。
+*(計画中)* コードを1行も書く前に **TaskNode** の仕様から抽出される構造化された意味的意図パスポート。提案された新規ユーティリティ、変更される振る舞い不変条件、宣言された **Namespace Token** エントリ、および共有ランタイムリソースを捕捉する。
 _Avoid_: embedding, prompt summary
 
 **Intent Collision Classifier**:
-*(Epoch II 計画)* 潜在的な **Type-2 Collision** リスクに対する予防的な **ConflictEdge** 制約を注入するため、**WavePlan** 構築中にファイルが互いに素な **TaskNode** ペアの **TaskIntentVector** パスポートを比較するオプションのペアワイズ分類器。
+*(計画中)* 潜在的な **Type-2 Collision** リスクに対する予防的な **ConflictEdge** 制約を注入するため、**WavePlan** 構築中にファイルが互いに素な **TaskNode** ペアの **TaskIntentVector** パスポートを比較するオプションのペアワイズ分類器。
 _Avoid_: llm planner, duplicate checker
 
 **Bounded Cyclic Review**:
@@ -239,7 +239,7 @@ _Avoid_: telemetry log, trace dump
 - すべての依存関係、**Type-1 Collision**、および事前計画された **Type-2 Collision**（**Intent Collision Classifier** により予測されたものを含む）は、**WavePlan** 内の **ConflictEdge** となる。
 - **WavePlan** は未完了の **TaskNode** の 100% を、**Wave 0** が先行する順序付き **Wave** ステップへと分割する。
 - 各 **Wave** は互いに無衝突な **WaveTrack** 割り当てを含み、各 **WaveTrack** は1つの永続的な **Track Slot**、1つの **Track Branch**、1つの **Track Worker**、1つの **Track Context**、および **Scope Guard** によって強制される1つの **LockManifest** に紐づく。
-- **Wave** 中に記録された **Scope Escalation** は **Barrier Checkpoint** で解決され、**TaskNode** の **Write Surface** を拡張して後続の **Wave** へ再スケジュールされる；失敗した **Barrier Checkpoint** は **Partial Barrier Merge** と **Culprit Bisection** によって原因を特定し、その作業を **Safety Backup Branch** に保持し、次の **Wave** の **Track Context** へ **Barrier Feedback** を引き渡す。
+- **Wave** 中に記録された **Scope Escalation** は **Barrier Checkpoint** で解決され、**TaskNode** の **Write Surface** を拡張して後続の **Wave** へ再スケジュールされる；失敗した **Barrier Checkpoint** は **Partial Barrier Merge** と **Culprit Isolation** によって原因を特定し、その作業を **Safety Backup Branch** に保持し、次の **Wave** の **Track Context** へ **Barrier Feedback** を引き渡す。
 - **Wave** は **Pre-Merge AST Diff Gate**、**Monotonic Status Merger**、**AST Registry Merger**、および **Checkpoint Quality Gate** を実行する **Barrier Checkpoint** で終了し、**Track Slot** ディレクトリをリセットする前に **Run Manifest** を記録する。
 - **Barrier Checkpoint** でのマージ前であれば **Wave** は **Wave Abort** によってキャンセルされ、メインブランチへの統合後であれば最新の **Wave** は **LIFO Wave Rollback** によって差し戻される。
 - **TaskStructuralSignals** は外部ルーティングシステムへ外向きに流れ、**Routing Override** は **Track Worker** 起動時に **EffortTier** を上書きする形で内向きに流れ、**Run Manifest** は外部可観測性システムへ外向きに流れる。
@@ -275,7 +275,7 @@ _Avoid_: telemetry log, trace dump
 ### 4. 部分バリアマージ、リカバリ、およびロールバック
 
 > **開発者:** 「**Barrier Checkpoint** で **Pre-Merge AST Diff Gate** は通過し、**Monotonic Status Merger** も **Status Tracker** を調停しましたが、結合後の **Checkpoint Quality Gate** が失敗しました。3つのトラックすべての作業が失われますか？」
-> **ドメインエキスパート:** 「いいえ——それこそ **Partial Barrier Merge** が防ぐものです。**Culprit Bisection** が各 **Track Branch** をクリーンなベースに対して個別にテストし、健全な2つのブランチを着地させて失敗した **WaveTrack** のみを隔離します。」
+> **ドメインエキスパート:** 「いいえ——それこそ **Partial Barrier Merge** が防ぐものです。**Culprit Isolation** が各 **Track Branch** を健全なプレフィックス上で順次リプレイし、健全なブランチを着地させて失敗した **WaveTrack** のみを隔離します。」
 >
 > **開発者:** 「失敗した **Track Worker** がすでに書いたコードはどうなりますか？」
 > **ドメインエキスパート:** 「**Track Slot** をリセットする前に、コアはそのコミットを **Safety Backup Branch** に保存し、その **TaskNode** の **TaskStatus** をリセットして、次の **Wave** の **Track Context** に **Barrier Feedback** を添付します。マージ前にキャンセルしていれば **Wave Abort** となり、ウェーブがマージされた*後*にバグが発覚した場合は **LIFO Wave Rollback** を実行することになります。」
@@ -283,7 +283,7 @@ _Avoid_: telemetry log, trace dump
 ### 5. 予防的意図チェックと狭い腰（Narrow-Waist）の外部コントラクト
 
 > **開発者:** 「2つのタスクが両方とも一から新しいパス正規化ヘルパーを書こうとしている場合はどうなりますか？関数はまだ存在しないため、静的な **Impact Radius** では重複がゼロに見えます。」
-> **ドメインエキスパート:** 「計画中の Epoch II フローでは、各タスクに提案ユーティリティと不変条件を記述した **TaskIntentVector** が付与されます。任意の **Intent Collision Classifier** がそれらのベクトルを比較し、どの **Track Worker** が開始するよりも前に予防的な **ConflictEdge** を挿入するか、共有ヘルパーを **Wave 0** へ押し上げます。」
+> **ドメインエキスパート:** 「計画中の意図パスポートフローでは、各タスクに提案ユーティリティと不変条件を記述した **TaskIntentVector** が付与されます。任意の **Intent Collision Classifier** がそれらのベクトルを比較し、どの **Track Worker** が開始するよりも前に予防的な **ConflictEdge** を挿入するか、共有ヘルパーを **Wave 0** へ押し上げます。」
 >
 > **開発者:** 「では、モデルベンチマーク、推論深度の選択、トークンコスト分析はどこに配置されますか？」
 > **ドメインエキスパート:** 「このコアの外部です。私たちは **WavePlan** 内に **TaskStructuralSignals** をエクスポートし、**Routing Override** を通じてタスク単位のモデル決定を内向きに受け取り（省略時のみ **EffortTier** にフォールバック）、外部可観測性ツール向けにバリア時点で **Run Manifest** を出力します。」

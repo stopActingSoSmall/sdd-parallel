@@ -177,9 +177,9 @@ _Avoid_: text merger, regex merger
 Um modo de integração de barreira no qual commits de **Track Branch** saudáveis entram incrementalmente na branch principal, enquanto atribuições **WaveTrack** com falha são isoladas e adiadas sem descartar o trabalho saudável das trilhas irmãs.
 _Avoid_: best-effort merge, cherry-pick
 
-**Culprit Bisection**:
-O procedimento determinístico de isolamento em um **Barrier Checkpoint** que identifica com precisão qual **WaveTrack** específica quebrou um **Checkpoint Quality Gate** combinado, testando individualmente os commits candidatos de cada **Track Branch** contra uma base limpa.
-_Avoid_: git bisect, random retry
+**Culprit Isolation**:
+O procedimento determinístico de isolamento em um **Barrier Checkpoint** que identifica com precisão qual **WaveTrack** específica quebrou um **Checkpoint Quality Gate** combinado, reproduzindo sequencialmente os merges candidatos de **Track Branch** sobre o prefixo saudável aceito.
+_Avoid_: culprit bisection, git bisect, random retry
 
 **Barrier Feedback**:
 O payload diagnóstico estruturado emitido pelo núcleo quando uma **WaveTrack** falha em um **Barrier Checkpoint** (no merge, no **Pre-Merge AST Diff Gate** ou no **Checkpoint Quality Gate**), capturando o estágio da falha, a saída de erro e a referência para sua **Safety Backup Branch** para injeção no **Track Context** da próxima **Wave**.
@@ -212,11 +212,11 @@ Um contrato externo de entrada que fornece seleção de modelo, esforço de raci
 _Avoid_: internal router config, model map
 
 **TaskIntentVector**:
-*(Planejado — Época II)* Um passaporte estruturado de intenção semântica extraído da especificação de um **TaskNode** antes que qualquer código seja escrito, capturando novos utilitários propostos, invariantes comportamentais modificados, entradas de **Namespace Token** reivindicadas e recursos de execução compartilhados.
+*(Planejado)* Um passaporte estruturado de intenção semântica extraído da especificação de um **TaskNode** antes que qualquer código seja escrito, capturando novos utilitários propostos, invariantes comportamentais modificados, entradas de **Namespace Token** reivindicadas e recursos de execução compartilhados.
 _Avoid_: embedding, prompt summary
 
 **Intent Collision Classifier**:
-*(Planejado — Época II)* Um classificador pareado opcional que compara os passaportes **TaskIntentVector** de pares de **TaskNode** disjuntos em arquivos durante a construção do **WavePlan** para injetar restrições preventivas de **ConflictEdge** contra riscos latentes de **Type-2 Collision**.
+*(Planejado)* Um classificador pareado opcional que compara os passaportes **TaskIntentVector** de pares de **TaskNode** disjuntos em arquivos durante a construção do **WavePlan** para injetar restrições preventivas de **ConflictEdge** contra riscos latentes de **Type-2 Collision**.
 _Avoid_: llm planner, duplicate checker
 
 **Bounded Cyclic Review**:
@@ -239,7 +239,7 @@ _Avoid_: telemetry log, trace dump
 - Toda dependência, **Type-1 Collision** e **Type-2 Collision** pré-plano (incluindo aquelas previstas por um **Intent Collision Classifier**) torna-se uma **ConflictEdge** no **WavePlan**.
 - Um **WavePlan** particiona 100% das unidades **TaskNode** inacabadas em etapas ordenadas de **Wave** precedidas pela **Wave 0**.
 - Cada **Wave** contém atribuições **WaveTrack** mutuamente livres de conflitos, e cada **WaveTrack** vincula-se a um **Track Slot** permanente, uma **Track Branch**, um **Track Worker**, um **Track Context** e um **LockManifest** imposto pelo **Scope Guard**.
-- Uma **Scope Escalation** registrada durante uma **Wave** é resolvida no **Barrier Checkpoint**, expandindo a **Write Surface** do **TaskNode** e reagendando-o em uma **Wave** posterior; um **Barrier Checkpoint** com falha isola o culpado via **Partial Barrier Merge** e **Culprit Bisection**, preserva seu trabalho em uma **Safety Backup Branch** e passa **Barrier Feedback** para o **Track Context** da próxima **Wave**.
+- Uma **Scope Escalation** registrada durante uma **Wave** é resolvida no **Barrier Checkpoint**, expandindo a **Write Surface** do **TaskNode** e reagendando-o em uma **Wave** posterior; um **Barrier Checkpoint** com falha isola o culpado via **Partial Barrier Merge** e **Culprit Isolation**, preserva seu trabalho em uma **Safety Backup Branch** e passa **Barrier Feedback** para o **Track Context** da próxima **Wave**.
 - Uma **Wave** termina em um **Barrier Checkpoint** executando **Pre-Merge AST Diff Gate**, **Monotonic Status Merger**, **AST Registry Merger** e **Checkpoint Quality Gate**, registrando em seguida um **Run Manifest** antes de resetar os diretórios **Track Slot**.
 - Antes que um **Barrier Checkpoint** realize o merge, uma **Wave** é cancelada via **Wave Abort**; após a integração na branch principal, a **Wave** mais recente é revertida via **LIFO Wave Rollback**.
 - **TaskStructuralSignals** fluem para fora rumo a sistemas externos de roteamento, **Routing Override** flui para dentro para prevalecer sobre **EffortTier** no lançamento de um **Track Worker** e **Run Manifest** flui para fora rumo a sistemas externos de observabilidade.
@@ -275,7 +275,7 @@ _Avoid_: telemetry log, trace dump
 ### 4. Merge parcial de barreira, recuperação e rollback
 
 > **Desenvolvedor:** "No **Barrier Checkpoint**, o **Pre-Merge AST Diff Gate** passou e o **Monotonic Status Merger** reconciliou o **Status Tracker**, mas o **Checkpoint Quality Gate** combinado falhou. Perdemos todas as três trilhas?"
-> **Especialista do domínio:** "Não — é exatamente isso que o **Partial Barrier Merge** evita. A **Culprit Bisection** testa cada **Track Branch** individualmente contra a base limpa, integra as duas branches saudáveis e isola a **WaveTrack** com falha."
+> **Especialista do domínio:** "Não — é exatamente isso que o **Partial Barrier Merge** evita. A **Culprit Isolation** reproduz sequencialmente cada **Track Branch** sobre o prefixo saudável aceito, integra as branches saudáveis e isola a **WaveTrack** com falha."
 >
 > **Desenvolvedor:** "O que acontece com o código que o **Track Worker** com falha já escreveu?"
 > **Especialista do domínio:** "Antes de resetar o **Track Slot**, o núcleo preserva os commits dele em uma **Safety Backup Branch**, reseta o **TaskStatus** daquele **TaskNode** e anexa o **Barrier Feedback** ao **Track Context** da próxima **Wave**. Se tivéssemos cancelado antes do merge, isso seria um **Wave Abort**; se descobríssemos um bug *depois* de a onda ser mesclada, executaríamos um **LIFO Wave Rollback**."
@@ -283,7 +283,7 @@ _Avoid_: telemetry log, trace dump
 ### 5. Verificações preventivas de intenção e contratos externos de cintura estreita
 
 > **Desenvolvedor:** "E se duas tarefas estiverem planejando escrever do zero um novo helper de normalização de caminhos? Nenhuma das funções existe ainda, então o **Impact Radius** estático vê zero sobreposição."
-> **Especialista do domínio:** "Sob o fluxo planejado da Época II, cada tarefa recebe um **TaskIntentVector** descrevendo seus utilitários e invariantes propostos. Um **Intent Collision Classifier** opcional compara esses vetores e insere uma **ConflictEdge** preventiva — ou empurra o helper compartilhado para a **Wave 0** — antes que qualquer **Track Worker** comece."
+> **Especialista do domínio:** "Sob o fluxo planejado de passaporte de intenção, cada tarefa recebe um **TaskIntentVector** descrevendo seus utilitários e invariantes propostos. Um **Intent Collision Classifier** opcional compara esses vetores e insere uma **ConflictEdge** preventiva — ou empurra o helper compartilhado para a **Wave 0** — antes que qualquer **Track Worker** comece."
 >
 > **Desenvolvedor:** "E onde ficam os benchmarks de modelos, a seleção de esforço de raciocínio e as análises de custo de tokens?"
 > **Especialista do domínio:** "Fora deste núcleo. Exportamos **TaskStructuralSignals** no **WavePlan**, aceitamos decisões de modelo por tarefa de fora para dentro via **Routing Override** (recorrendo a **EffortTier** apenas quando omitido) e emitimos um **Run Manifest** na barreira para ferramentas externas de observabilidade."

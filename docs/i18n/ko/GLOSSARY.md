@@ -177,9 +177,9 @@ _Avoid_: text merger, regex merger
 정상적인 **Track Branch** 커밋은 메인 브랜치에 점진적으로 반영하고, 실패한 **WaveTrack** 배정은 정상적인 형제 작업을 폐기하지 않은 채 격리 및 연기하는 배리어 통합 모드입니다.
 _Avoid_: best-effort merge, cherry-pick
 
-**Culprit Bisection**:
-후보 **Track Branch** 커밋들을 깨끗한 베이스에 대해 개별적으로 테스트함으로써 어떤 특정 **WaveTrack**이 결합된 **Checkpoint Quality Gate**를 깨뜨렸는지 정확히 찾아내는 **Barrier Checkpoint**의 결정론적 격리 절차입니다.
-_Avoid_: git bisect, random retry
+**Culprit Isolation**:
+수용된 정상 프리픽스 위로 후보 **Track Branch** 병합을 순차 재실행함으로써 어떤 특정 **WaveTrack**이 결합된 **Checkpoint Quality Gate**를 깨뜨렸는지 정확히 찾아내는 **Barrier Checkpoint**의 결정론적 격리 절차입니다.
+_Avoid_: culprit bisection, git bisect, random retry
 
 **Barrier Feedback**:
 **WaveTrack**이 **Barrier Checkpoint**(병합, **Pre-Merge AST Diff Gate** 또는 **Checkpoint Quality Gate**)에서 실패할 때 코어가 방출하는 구조화된 진단 페이로드로, 다음 **Wave**의 **Track Context**에 주입할 수 있도록 실패 단계, 오류 출력 및 **Safety Backup Branch** 참조를 담습니다.
@@ -212,11 +212,11 @@ _Avoid_: token estimate, cost score
 _Avoid_: internal router config, model map
 
 **TaskIntentVector**:
-*(예정 — Epoch II)* 코드가 작성되기 전에 **TaskNode**의 명세에서 추출되는 구조화된 시맨틱 의도 여권(intent passport)으로, 제안된 새 유틸리티, 변경되는 동작 불변식, 선점된 **Namespace Token** 항목 및 공유 런타임 리소스를 담습니다.
+*(계획됨)* 코드가 작성되기 전에 **TaskNode**의 명세에서 추출되는 구조화된 시맨틱 의도 여권(intent passport)으로, 제안된 새 유틸리티, 변경되는 동작 불변식, 선점된 **Namespace Token** 항목 및 공유 런타임 리소스를 담습니다.
 _Avoid_: embedding, prompt summary
 
 **Intent Collision Classifier**:
-*(예정 — Epoch II)* 잠재적 **Type-2 Collision** 위험에 대비한 예방적 **ConflictEdge** 제약을 주입하기 위해 **WavePlan** 구축 중 파일이 겹치지 않는 **TaskNode** 쌍의 **TaskIntentVector** 여권을 비교하는 선택적 쌍별 분류기입니다.
+*(계획됨)* 잠재적 **Type-2 Collision** 위험에 대비한 예방적 **ConflictEdge** 제약을 주입하기 위해 **WavePlan** 구축 중 파일이 겹치지 않는 **TaskNode** 쌍의 **TaskIntentVector** 여권을 비교하는 선택적 쌍별 분류기입니다.
 _Avoid_: llm planner, duplicate checker
 
 **Bounded Cyclic Review**:
@@ -239,7 +239,7 @@ _Avoid_: telemetry log, trace dump
 - 모든 의존성, **Type-1 Collision** 및 사전 계획 단계의 **Type-2 Collision**(**Intent Collision Classifier**가 예측한 항목 포함)은 **WavePlan**에서 **ConflictEdge**가 됩니다.
 - **WavePlan**은 미완료 **TaskNode** 단위의 100%를 **Wave 0**이 선행하는 정렬된 **Wave** 단계들로 분할합니다.
 - 각 **Wave**는 상호 무충돌 **WaveTrack** 배정들을 포함하며, 각 **WaveTrack**은 하나의 영구 **Track Slot**, 하나의 **Track Branch**, 하나의 **Track Worker**, 하나의 **Track Context**, 그리고 **Scope Guard**가 강제하는 하나의 **LockManifest**에 바인딩됩니다.
-- **Wave** 도중 기록된 **Scope Escalation**은 **Barrier Checkpoint**에서 해결되어 해당 **TaskNode**의 **Write Surface**를 확장하고 이후 **Wave**로 재스케줄링합니다. 실패한 **Barrier Checkpoint**는 **Partial Barrier Merge**와 **Culprit Bisection**으로 원인 트랙을 격리하고, 해당 작업을 **Safety Backup Branch**에 보존하며, 다음 **Wave**의 **Track Context**에 **Barrier Feedback**을 전달합니다.
+- **Wave** 도중 기록된 **Scope Escalation**은 **Barrier Checkpoint**에서 해결되어 해당 **TaskNode**의 **Write Surface**를 확장하고 이후 **Wave**로 재스케줄링합니다. 실패한 **Barrier Checkpoint**는 **Partial Barrier Merge**와 **Culprit Isolation**으로 원인 트랙을 격리하고, 해당 작업을 **Safety Backup Branch**에 보존하며, 다음 **Wave**의 **Track Context**에 **Barrier Feedback**을 전달합니다.
 - **Wave**는 **Pre-Merge AST Diff Gate**, **Monotonic Status Merger**, **AST Registry Merger** 및 **Checkpoint Quality Gate**를 실행하는 **Barrier Checkpoint**에서 종료되며, **Track Slot** 디렉터리를 초기화하기 전에 **Run Manifest**를 기록합니다.
 - **Barrier Checkpoint**가 병합되기 전에는 **Wave Abort**를 통해 **Wave**를 취소하며, 메인 브랜치로 통합된 이후에는 **LIFO Wave Rollback**을 통해 가장 최근의 **Wave**를 되돌립니다.
 - **TaskStructuralSignals**는 외부 라우팅 시스템으로 내보내지고, **Routing Override**는 **Track Worker** 실행 시 **EffortTier**보다 우선 적용되도록 내부로 유입되며, **Run Manifest**는 외부 관측성 시스템으로 내보내집니다.
@@ -275,7 +275,7 @@ _Avoid_: telemetry log, trace dump
 ### 4. 부분 배리어 병합, 복구 및 롤백
 
 > **개발자:** "**Barrier Checkpoint**에서 **Pre-Merge AST Diff Gate**는 통과했고 **Monotonic Status Merger**가 **Status Tracker**도 조정했는데, 결합된 **Checkpoint Quality Gate**가 실패했습니다. 세 트랙을 모두 잃게 되나요?"
-> **도메인 전문가:** "아닙니다. 바로 그것을 방지하는 것이 **Partial Barrier Merge**입니다. **Culprit Bisection**이 깨끗한 베이스를 기준으로 각 **Track Branch**를 개별 테스트하여 정상적인 두 브랜치는 반영하고 실패한 **WaveTrack**만 격리합니다."
+> **도메인 전문가:** "아닙니다. 바로 그것을 방지하는 것이 **Partial Barrier Merge**입니다. **Culprit Isolation**이 수용된 정상 프리픽스 위로 각 **Track Branch**를 순차 재실행하여 정상 브랜치는 반영하고 실패한 **WaveTrack**만 격리합니다."
 >
 > **개발자:** "실패한 **Track Worker**가 이미 작성한 코드는 어떻게 되나요?"
 > **도메인 전문가:** "**Track Slot**을 초기화하기 전에 코어가 해당 커밋들을 **Safety Backup Branch**에 보존하고, 그 **TaskNode**의 **TaskStatus**를 되돌린 뒤 다음 **Wave**의 **Track Context**에 **Barrier Feedback**을 첨부합니다. 병합 전에 취소했다면 **Wave Abort**가 되었을 것이고, 웨이브가 병합된 *이후에* 버그를 발견했다면 **LIFO Wave Rollback**을 실행하게 됩니다."
@@ -283,7 +283,7 @@ _Avoid_: telemetry log, trace dump
 ### 5. 예방적 의도 검사와 좁은 허리(narrow-waist) 외부 계약
 
 > **개발자:** "두 작업 모두 완전히 새로운 경로 정규화 헬퍼를 처음부터 작성하려고 계획 중이면 어떻게 되나요? 아직 함수가 존재하지 않으니 정적 **Impact Radius**에는 겹침이 전혀 보이지 않습니다."
-> **도메인 전문가:** "예정된 Epoch II 흐름에서는 각 작업이 제안된 유틸리티와 불변식을 기술하는 **TaskIntentVector**를 부여받습니다. 선택적 **Intent Collision Classifier**가 이 벡터들을 비교하여 어떤 **Track Worker**도 시작되기 전에 예방적 **ConflictEdge**를 삽입하거나 공유 헬퍼를 **Wave 0**으로 끌어올립니다."
+> **도메인 전문가:** "계획된 의도 여권 흐름에서는 각 작업이 제안된 유틸리티와 불변식을 기술하는 **TaskIntentVector**를 부여받습니다. 선택적 **Intent Collision Classifier**가 이 벡터들을 비교하여 어떤 **Track Worker**도 시작되기 전에 예방적 **ConflictEdge**를 삽입하거나 공유 헬퍼를 **Wave 0**으로 끌어올립니다."
 >
 > **개발자:** "그렇다면 모델 벤치마크, 추론 강도 선택 및 토큰 비용 분석은 어디에 위치하나요?"
 > **도메인 전문가:** "이 코어 외부에 위치합니다. 우리는 **WavePlan**으로 **TaskStructuralSignals**를 내보내고, **Routing Override**를 통해 작업별 모델 결정을 내부로 수용하며(생략된 경우에만 **EffortTier**로 폴백), 외부 관측성 도구를 위해 배리어에서 **Run Manifest**를 방출합니다."

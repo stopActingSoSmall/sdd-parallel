@@ -177,9 +177,9 @@ _Avoid_: text merger, regex merger
 一种屏障集成模式，其中健康的 **Track Branch** 提交会增量落地到主分支，而失败的 **WaveTrack** 分配会被隔离并推迟，从而不丢弃健康的兄弟工作成果。
 _Avoid_: best-effort merge, cherry-pick
 
-**Culprit Bisection**:
-在 **Barrier Checkpoint** 处执行的确定性定位隔离过程，通过将候选 **Track Branch** 提交逐一基于干净基线进行测试，精确找出导致联合 **Checkpoint Quality Gate** 失败的具体 **WaveTrack**。
-_Avoid_: git bisect, random retry
+**Culprit Isolation**:
+在 **Barrier Checkpoint** 处执行的确定性定位隔离过程，通过将候选 **Track Branch** 合并按顺序重放到已接受的健康前缀之上，精确找出导致联合 **Checkpoint Quality Gate** 失败的具体 **WaveTrack**。
+_Avoid_: culprit bisection, git bisect, random retry
 
 **Barrier Feedback**:
 当某个 **WaveTrack** 在 **Barrier Checkpoint**（于合并阶段、**Pre-Merge AST Diff Gate** 或 **Checkpoint Quality Gate**）失败时，由核心生成并输出的结构化诊断负载，捕获失败阶段、错误输出及其 **Safety Backup Branch** 引用，以便注入下一 **Wave** 的 **Track Context**。
@@ -212,11 +212,11 @@ _Avoid_: token estimate, cost score
 _Avoid_: internal router config, model map
 
 **TaskIntentVector**:
-*（规划中 — 第二纪元 Epoch II）* 在编写任何代码之前从 **TaskNode** 规范中提取的结构化语义意图护照，捕获拟新建的工具函数、拟变更的行为不变量、声明的 **Namespace Token** 条目以及共享运行时资源。
+*(规划中)* 在编写任何代码之前从 **TaskNode** 规范中提取的结构化语义意图护照，捕获拟新建的工具函数、拟变更的行为不变量、声明的 **Namespace Token** 条目以及共享运行时资源。
 _Avoid_: embedding, prompt summary
 
 **Intent Collision Classifier**:
-*（规划中 — 第二纪元 Epoch II）* 一种可选的成对分类器，在构建 **WavePlan** 期间比对文件互不相交的 **TaskNode** 对的 **TaskIntentVector** 护照，以针对潜在的 **Type-2 Collision** 风险注入预防性的 **ConflictEdge** 约束。
+*(规划中)* 一种可选的成对分类器，在构建 **WavePlan** 期间比对文件互不相交的 **TaskNode** 对的 **TaskIntentVector** 护照，以针对潜在的 **Type-2 Collision** 风险注入预防性的 **ConflictEdge** 约束。
 _Avoid_: llm planner, duplicate checker
 
 **Bounded Cyclic Review**:
@@ -239,7 +239,7 @@ _Avoid_: telemetry log, trace dump
 - 每一项依赖关系、**Type-1 Collision** 以及规划前 **Type-2 Collision**（包括由 **Intent Collision Classifier** 预测的碰撞）都会成为 **WavePlan** 中的一条 **ConflictEdge**。
 - 一个 **WavePlan** 将 100% 未完成的 **TaskNode** 单元划分到位于 **Wave 0** 之后的有序 **Wave** 步骤中。
 - 每个 **Wave** 包含相互无冲突的 **WaveTrack** 分配，且每个 **WaveTrack** 绑定到一个永久的 **Track Slot**、一个 **Track Branch**、一个 **Track Worker**、一个 **Track Context** 以及一个受 **Scope Guard** 强制约束的 **LockManifest**。
-- 在 **Wave** 期间记录的 **Scope Escalation** 会在 **Barrier Checkpoint** 处得到解析，扩展该 **TaskNode** 的 **Write Surface** 并将其重新调度至后续 **Wave**；失败的 **Barrier Checkpoint** 会通过 **Partial Barrier Merge** 和 **Culprit Bisection** 隔离元凶，将其代码保留在 **Safety Backup Branch** 上，并将 **Barrier Feedback** 传入下一 **Wave** 的 **Track Context**。
+- 在 **Wave** 期间记录的 **Scope Escalation** 会在 **Barrier Checkpoint** 处得到解析，扩展该 **TaskNode** 的 **Write Surface** 并将其重新调度至后续 **Wave**；失败的 **Barrier Checkpoint** 会通过 **Partial Barrier Merge** 和 **Culprit Isolation** 隔离元凶，将其代码保留在 **Safety Backup Branch** 上，并将 **Barrier Feedback** 传入下一 **Wave** 的 **Track Context**。
 - 每个 **Wave** 在 **Barrier Checkpoint** 结束，依次运行 **Pre-Merge AST Diff Gate**、**Monotonic Status Merger**、**AST Registry Merger** 和 **Checkpoint Quality Gate**，随后在重置 **Track Slot** 目录前记录一份 **Run Manifest**。
 - 在 **Barrier Checkpoint** 合并之前，**Wave** 通过 **Wave Abort** 取消；在集成到主分支之后，最近的 **Wave** 通过 **LIFO Wave Rollback** 回退。
 - **TaskStructuralSignals** 向外流向外部路由系统，**Routing Override** 向内流入以覆盖 **Track Worker** 启动时的 **EffortTier**，而 **Run Manifest** 向外流向外部可观测性系统。
@@ -275,7 +275,7 @@ _Avoid_: telemetry log, trace dump
 ### 4. 部分屏障合并、恢复与回滚
 
 > **开发者:** “在 **Barrier Checkpoint** 处，**Pre-Merge AST Diff Gate** 通过了，**Monotonic Status Merger** 也协调好了 **Status Tracker**，但联合的 **Checkpoint Quality Gate** 失败了。难道我们要丢掉所有三个轨道的工作吗？”
-> **领域专家:** “不会——这正是 **Partial Barrier Merge** 要防止的情况。**Culprit Bisection** 会把每个 **Track Branch** 逐一基于干净基线进行测试，让两个健康的分支落地，并将失败的 **WaveTrack** 隔离开来。”
+> **领域专家:** “不会——这正是 **Partial Barrier Merge** 要防止的情况。**Culprit Isolation** 会把每个 **Track Branch** 按顺序重放到已接受的健康前缀之上，让健康的分支落地，并将失败的 **WaveTrack** 隔离开来。”
 >
 > **开发者:** “那失败的 **Track Worker** 已经写出的代码会怎么处理？”
 > **领域专家:** “在重置 **Track Slot** 之前，核心会把它的提交保留在一个 **Safety Backup Branch** 上，重置该 **TaskNode** 的 **TaskStatus**，并将 **Barrier Feedback** 附加到下一 **Wave** 的 **Track Context** 中。如果我们是在合并前取消，那属于 **Wave Abort**；如果我们在波次合并*之后*才发现缺陷，则会执行 **LIFO Wave Rollback**。”
@@ -283,7 +283,7 @@ _Avoid_: telemetry log, trace dump
 ### 5. 预防性意图检查与窄腰外部契约
 
 > **开发者:** “如果两个任务都计划从头编写一个全新的路径规范化辅助函数，该怎么办？因为函数尚未存在，静态 **Impact Radius** 看到的重叠为零。”
-> **领域专家:** “在规划中的第二纪元流程下，每个任务都会获得一个 **TaskIntentVector**，用于描述其拟新建的工具函数和不变量。可选的 **Intent Collision Classifier** 会在任何 **Track Worker** 启动前比对这些向量，并插入预防性的 **ConflictEdge**——或将该共享辅助函数提前推入 **Wave 0**。”
+> **领域专家:** “在规划中的意图护照流程下，每个任务都会获得一个 **TaskIntentVector**，用于描述其拟新建的工具函数和不变量。可选的 **Intent Collision Classifier** 会在任何 **Track Worker** 启动前比对这些向量，并插入预防性的 **ConflictEdge**——或将该共享辅助函数提前推入 **Wave 0**。”
 >
 > **开发者:** “那么模型基准测试、推理强度选择和 token 成本分析放在哪里？”
 > **领域专家:** “在这个核心之外。我们在 **WavePlan** 中导出 **TaskStructuralSignals**，通过 **Routing Override** 向内接收逐任务的模型决策（仅在省略时回退至 **EffortTier**），并在屏障处为外部可观测性工具输出一份 **Run Manifest**。”
