@@ -8,6 +8,12 @@ from pathlib import Path
 from sdd_parallel import __version__
 from sdd_parallel.autopilot import AutopilotLauncher, extract_session_id_from_stdout
 from sdd_parallel.cli import main
+from sdd_parallel.harnesses import (
+    HARNESS_REGISTRY,
+    build_harness_launch,
+    get_harness_spec,
+    provision_worktree_harnesses,
+)
 from sdd_parallel.models import EffortTier, TaskNode
 from sdd_parallel.plugin_installer import (
     configure_claude_settings,
@@ -26,15 +32,28 @@ def test_install_plugin_creates_bundle(tmp_path: Path) -> None:
     assert Path(manifest_paths["mcp_config_json"]).is_file()
     assert Path(manifest_paths["skill_md"]).is_file()
 
+    plugin_data = json.loads(Path(manifest_paths["plugin_json"]).read_text(encoding="utf-8"))
+    assert "hooks" not in plugin_data
+
     hooks_data = json.loads(Path(manifest_paths["hooks_json"]).read_text(encoding="utf-8"))
-    pre_tool = hooks_data["hooks"]["PreToolUse"][0]
+    assert "hooks" not in hooks_data
+    assert "sdd-parallel-guard" in hooks_data
+    pre_tool = hooks_data["sdd-parallel-guard"]["PreToolUse"][0]
     matcher = pre_tool["matcher"]
     assert "write_to_file" in matcher
-    for tool_name in ["NotebookEdit", "Bash", "run_command", "cmd", "powershell"]:
+    for tool_name in [
+        "write_file",
+        "edit_file",
+        "NotebookEdit",
+        "Bash",
+        "run_command",
+        "cmd",
+        "powershell",
+    ]:
         assert tool_name in matcher, f"Tool '{tool_name}' missing from PreToolUse matcher"
     hook_command = pre_tool["hooks"][0]["command"]
     assert "sdd_parallel.hooks.blast_radius_guard" in hook_command
-    assert pre_tool["hooks"][0]["onFailure"] == "block"
+    assert "onFailure" not in pre_tool["hooks"][0]
     assert "../" not in hook_command
     assert not (hook_command.startswith('"') and hook_command.endswith('"'))
     assert "\\" not in hook_command.split()[0]
@@ -49,14 +68,35 @@ def test_configure_claude_settings_creates_and_preserves(tmp_path: Path) -> None
     assert data["permissions"]["blockWritesOutsideWorkingDirectories"] is True
     assert data["permissions"]["denyInsteadOfPrompting"] is True
     assert data["sandbox"]["autoAllowBashIfSandboxed"] is True
+    pre_rules = data["hooks"]["PreToolUse"]
+    assert len(pre_rules) == 1
+    assert "sdd_parallel.hooks.blast_radius_guard" in pre_rules[0]["hooks"][0]["command"]
+    assert pre_rules[0]["hooks"][0]["onFailure"] == "block"
 
-    # Test preserving existing properties and permissions
+    # Test preserving existing properties, permissions, and custom hooks without duplicates
     (slot_dir / ".claude" / "settings.local.json").write_text(
         json.dumps(
             {
                 "existingKey": "value",
                 "permissions": {"customPerm": True},
                 "sandbox": {"customSandbox": False},
+                "hooks": {
+                    "PreToolUse": [
+                        {
+                            "matcher": "Write",
+                            "hooks": [{"type": "command", "command": "python -m user_guard"}],
+                        },
+                        {
+                            "matcher": "Write",
+                            "hooks": [
+                                {
+                                    "type": "command",
+                                    "command": "python -m sdd_parallel.hooks.blast_radius_guard",
+                                }
+                            ],
+                        },
+                    ]
+                },
             }
         ),
         encoding="utf-8",
@@ -69,6 +109,14 @@ def test_configure_claude_settings_creates_and_preserves(tmp_path: Path) -> None
     assert updated["permissions"]["denyInsteadOfPrompting"] is True
     assert updated["sandbox"]["customSandbox"] is False
     assert updated["sandbox"]["autoAllowBashIfSandboxed"] is True
+    updated_pre = updated["hooks"]["PreToolUse"]
+    assert len(updated_pre) == 2
+    assert any("user_guard" in json.dumps(rule) for rule in updated_pre)
+    guard_rules = [
+        rule for rule in updated_pre if "sdd_parallel.hooks.blast_radius_guard" in json.dumps(rule)
+    ]
+    assert len(guard_rules) == 1
+    assert guard_rules[0]["hooks"][0]["onFailure"] == "block"
 
 
 def test_install_plugin_falls_back_to_embedded_skill_resource(tmp_path: Path) -> None:
@@ -297,4 +345,41 @@ def test_resources_skill_uses_openspec_apply_v2() -> None:
     content = skill_path.read_text(encoding="utf-8")
     assert "/openspec-apply" in content
     assert "/opsx:apply" not in content
+
+
+def test_harnesses_registry_launch_and_provision(tmp_path: Path) -> None:
+    """Verify HARNESS_REGISTRY centralizes launch building, worktree provisioning, and Gate T3."""
+    import pytest
+
+    assert set(HARNESS_REGISTRY) == {"antigravity", "claude-code", "codex"}
+    assert get_harness_spec("  CLAUDE-CODE ").harness_id == "claude-code"
+
+    with pytest.raises(ValueError, match="Unsupported harness"):
+        get_harness_spec("unknown-harness")
+
+    argv, env = build_harness_launch(
+        "antigravity",
+        prompt="run",
+        model=None,
+        effort=EffortTier.HIGH,
+        worktree_path=tmp_path,
+        binary_override="custom-agy",
+    )
+    assert argv[0] == "custom-agy"
+    assert "--model" in argv and "pro" in argv
+    assert env == {}
+
+    wt_dir = tmp_path / "wt-slot"
+    wt_dir.mkdir()
+    excludes = provision_worktree_harnesses(wt_dir)
+    assert ".claude/" in excludes
+    assert ".claude/settings.local.json" in excludes
+    assert (wt_dir / ".claude" / "settings.local.json").is_file()
+
+    for harness_id, spec in HARNESS_REGISTRY.items():
+        if spec.validate_contract is not None:
+            sub_dir = tmp_path / f"contract-{harness_id}"
+            sub_dir.mkdir()
+            assert spec.validate_contract(sub_dir) == []
+
 

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from sdd_parallel.autopilot import AutopilotLauncher, extract_session_id_from_stdout
+from sdd_parallel.harnesses import HARNESS_REGISTRY, build_harness_launch, get_harness_spec
 from sdd_parallel.models import EffortTier, WavePlan, WaveTrack
 
 
@@ -220,59 +221,17 @@ def _create_default_invoker(
         effort: EffortTier | None,
         cwd: Path,
     ) -> subprocess.CompletedProcess[str]:
-        if h_norm not in {"antigravity", "claude-code", "codex"}:
-            raise ValueError(f"Unsupported harness: {harness}")
-
-        env = dict(extra_env or {})
-        env_full = {**dict(os.environ), **env} if env else None
-        effective_effort = effort or EffortTier.MEDIUM
-        resolved_model = (
-            model.strip()
-            if model and model.strip()
-            else AutopilotLauncher.resolve_model_for_effort(h_norm, effective_effort)
+        argv, launch_env = build_harness_launch(
+            h_norm,
+            prompt=prompt,
+            model=model,
+            effort=effort,
+            worktree_path=cwd,
         )
-
-        if h_norm == "antigravity":
-            argv = [
-                "agy",
-                "-p",
-                prompt,
-                "--model",
-                resolved_model,
-                "--effort",
-                effective_effort.value,
-                "--mode",
-                "auto",
-                "--output-format",
-                "json",
-            ]
-        elif h_norm == "claude-code":
-            if effort is not None:
-                env.setdefault("CLAUDE_CODE_SUBAGENT_EFFORT", effort.value)
-            env.setdefault("CLAUDE_CODE_PLUGIN_DIR_WATCH", "0")
-            env.setdefault("CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND", "1")
-            env_full = {**dict(os.environ), **env}
-            argv = [
-                "claude",
-                "-p",
-                prompt,
-                "--model",
-                resolved_model,
-                "--output-format",
-                "json",
-            ]
-        else:
-            argv = [
-                "codex",
-                "exec",
-                "--cd",
-                cwd.as_posix(),
-                "--trust",
-                "--model",
-                resolved_model,
-                prompt,
-            ]
-
+        merged_env = dict(launch_env)
+        if extra_env:
+            merged_env.update(extra_env)
+        env_full = {**dict(os.environ), **merged_env} if merged_env else None
         return _run_harness_subprocess(
             argv,
             cwd=cwd,
@@ -703,12 +662,10 @@ class WaveRunner:
 
         # 1. Pre-Flight Harness Binary Verification (for real execution without mock invoker)
         if self.invoker is None:
-            bin_map = {
-                "antigravity": "agy",
-                "claude-code": "claude",
-                "codex": "codex",
-            }
-            expected_bin = bin_map.get(self.harness, self.harness)
+            try:
+                expected_bin = get_harness_spec(self.harness).binary
+            except ValueError:
+                expected_bin = self.harness
             if not shutil.which(expected_bin):
                 err = (
                     f"Pre-Flight Check Failed: Harness CLI binary '{expected_bin}' "
@@ -733,11 +690,12 @@ class WaveRunner:
                 wt_path = self.worktrees_dir / track.track_id
             else:
                 wt_path = self.worktrees_dir / f"wave-{wave_number}-{track.track_id}"
-            extra_env: dict[str, str] = {}
-            if self.harness == "claude-code":
-                extra_env["CLAUDE_CODE_SUBAGENT_EFFORT"] = track.effort.value
-                extra_env["CLAUDE_CODE_PLUGIN_DIR_WATCH"] = "0"
-                extra_env["CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND"] = "1"
+            spec = HARNESS_REGISTRY.get(self.harness)
+            extra_env = (
+                spec.build_env(track.effort, wt_path)
+                if spec is not None and spec.build_env is not None
+                else {}
+            )
             ctx = TrackExecutionContext(
                 repo_root=self.repo_root,
                 worktree_path=wt_path,
