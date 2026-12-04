@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -255,7 +256,7 @@ def test_autopilot_launcher_routes_models_across_harnesses(tmp_path: Path) -> No
         "--cd",
         cx_specs[0]["worktree"],
         "--sandbox",
-        "danger-full-access",
+        "danger-full-access" if os.name == "nt" else "workspace-write",
         "-c",
         'approval_policy="never"',
         "--trust",

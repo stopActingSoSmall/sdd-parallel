@@ -640,7 +640,7 @@ def test_default_invoker_codex_includes_trust_flag(
         "--cd",
         tmp_path.as_posix(),
         "--sandbox",
-        "danger-full-access",
+        "danger-full-access" if os.name == "nt" else "workspace-write",
         "-c",
         'approval_policy="never"',
         "--trust",

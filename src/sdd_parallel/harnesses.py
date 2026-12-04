@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -101,13 +102,14 @@ def _build_codex_argv(
     binary: str,
 ) -> list[str]:
     del effort
+    sandbox_mode = "danger-full-access" if os.name == "nt" else "workspace-write"
     return [
         binary,
         "exec",
         "--cd",
         worktree_path.as_posix(),
         "--sandbox",
-        "danger-full-access",
+        sandbox_mode,
         "-c",
         'approval_policy="never"',
         "--trust",

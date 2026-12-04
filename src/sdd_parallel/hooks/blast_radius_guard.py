@@ -25,6 +25,7 @@ _WRITE_TOOLS = frozenset(
         "Edit",
         "MultiEdit",
         "NotebookEdit",
+        "notebook_edit",
     }
 )
 
@@ -57,7 +58,7 @@ _PATCH_INPUT_KEYS = (
 )
 
 _APPLY_PATCH_HEADER_RE = re.compile(
-    r"^\*\*\*\s+(?:Update File|Add File|Delete File|Move to):\s*(.+?)\s*$",
+    r"^\s*\*\*\*\s+(?:Update File|Add File|Delete File|Move to):\s*(.+?)\s*$",
     re.MULTILINE,
 )
 
@@ -249,7 +250,7 @@ def _evaluate_target_file_access(
     else:
         target_path = target_path.resolve()
 
-    found = find_lock_manifest(target_path) or find_lock_manifest(base_dir)
+    found = find_lock_manifest(base_dir) or find_lock_manifest(target_path)
     if found is None:
         return HookDecision(decision="allow")
 

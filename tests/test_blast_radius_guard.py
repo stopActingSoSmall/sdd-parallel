@@ -718,3 +718,43 @@ def test_guard_inline_apply_patch_in_bash_and_codex_stdin_payload(
     assert resp["hookSpecificOutput"]["hookEventName"] == "PreToolUse"
     assert resp["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert "manifest.py" in resp["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+def test_guard_blocks_indented_patch_sibling_worktree_and_notebook_edit(tmp_path: Path) -> None:
+    """Verify indented apply_patch headers, cross-worktree lock containment, and notebook_edit."""
+    wt_a = tmp_path / "wt-a"
+    wt_b = tmp_path / "wt-b"
+    _setup_worktree_lock(wt_a)
+    _setup_worktree_lock(wt_b)
+
+    indented_patch = (
+        "*** Begin Patch\n"
+        " *** Delete File: src/agentlens/storage/schema.py\n"
+        "*** End Patch\n"
+    )
+    d_indented = evaluate_tool_access(
+        tool_name="apply_patch",
+        tool_input={"patch": indented_patch},
+        cwd=wt_a,
+    )
+    assert d_indented.decision == "deny"
+    assert "Spine Chain" in (d_indented.reason or "")
+
+    sibling_test = wt_b / "tests" / "test_sibling.py"
+    d_cross_wt = evaluate_tool_access(
+        tool_name="apply_patch",
+        tool_input={
+            "patch": f"*** Begin Patch\n*** Add File: {sibling_test.as_posix()}\n*** End Patch\n"
+        },
+        cwd=wt_a,
+    )
+    assert d_cross_wt.decision == "deny"
+    assert "outside assigned worktree root" in (d_cross_wt.reason or "")
+
+    d_nb = evaluate_tool_access(
+        tool_name="notebook_edit",
+        tool_input={"notebook_path": str(wt_a / "src/agentlens/canonical/manifest.py")},
+        cwd=wt_a,
+    )
+    assert d_nb.decision == "deny"
+    assert "Locked by sibling track-b" in (d_nb.reason or "")
