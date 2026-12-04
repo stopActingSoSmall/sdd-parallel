@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-04
+
+### Conceptual Highlights (Before → After)
+- **Declarative `HARNESS_REGISTRY` (`src/sdd_parallel/harnesses.py`):** Previously, model maps, CLI argv construction, and worktree provisioning were duplicated across `autopilot.py`, `runner.py`, `worktree.py`, and `cli.py`; now all supported Depth-0 coding harnesses (`antigravity`, `claude-code`, `codex`) live in one declarative registry (`HarnessSpec`, `build_harness_launch()`, `provision_worktree_harnesses()`).
+- **Clean Antigravity & Claude Hook Contract Separation:** Previously, Antigravity `install_plugin()` emitted Claude-style `hooks` wrappers, unknown `plugin.json` fields (`hooks`, `mcp_config`, `package_root`), undocumented `onFailure` keys, and Claude tool names; now Antigravity emits strict-clean `hooks.json` (`"sdd-parallel-guard"`, `agy plugin validate --strict` 0 warnings), while Claude Code relies on auto-discovered `.claude/settings.local.json` (`onFailure: "block"` + `exit(2)` fail-closed).
+- **Codex CLI Hardening & Multi-File `apply_patch` Guard:** Previously, `codex exec` lacked `--json`, `approval_policy`, and `.codex/hooks.json` provisioning, hung on inherited `stdin`, and `blast_radius_guard.py` missed `shell`, `exec_command`, `notebook_edit`, and multi-file `apply_patch` payloads; now Codex provisions `.codex/hooks.json`, extracts `thread_id`, uses `stdin=subprocess.DEVNULL` in `runner.py`, and enforces atomic multi-file patch + cross-worktree lock containment (`find_lock_manifest(base_dir)` first).
+- **3-Tier Harness Verification Pyramid (`Gate T1 / T2 / T3`):** Separated fast PR unit/invariant checks (`Gate T1`), live opt-in CLI E2E suites against local stdlib mock APIs (`Gate T2` in `.github/workflows/harness-integration.yml` for `Claude Code` and `Codex`), and deterministic schema checks (`Gate T3` `validate_contract()`), backed by honest verification badges (`CI-Certified` vs `Contract-Verified`) in `README.md` across all 7 locales.
+
+### Added
+- **Declarative Harness Module (`src/sdd_parallel/harnesses.py`):** Added `HarnessSpec`, `HARNESS_REGISTRY`, `get_harness_spec()`, `resolve_model_for_effort()`, `build_harness_launch()`, `provision_worktree_harnesses()`, and Gate T3 contract validators (`_validate_antigravity_contract()`, `_validate_claude_contract()`, `_validate_codex_contract()`).
+- **Codex Opt-In E2E Suite & CI Integration (`tests/test_codex_harness_e2e.py`, `.github/workflows/harness-integration.yml`):** Added `_OpenAIResponsesMockServer` (`/v1/responses` SSE + JSON) covering `C1–C4` (`SDD_E2E_CODEX=1`) and scheduled/PR/tag GitHub Actions jobs for `claude-code` (`2.1.81`, `latest`) and `codex` (`0.174.0`, `latest`).
+- **Multi-File `apply_patch` & Terminal Guard Coverage (`src/sdd_parallel/hooks/blast_radius_guard.py`):** Added `_PATCH_TOOLS` (`apply_patch`, `ApplyPatch`), `_extract_apply_patch_paths()` (handling leading whitespace in `*** Delete File:` / `*** Update File:` / `*** Add File:` / `*** Move to:` headers and inline heredocs), `shell`/`exec_command` in `_EXEC_TOOLS`, and `notebook_edit` in `_WRITE_TOOLS`.
+
+### Changed & Hardened
+- **`src/sdd_parallel/hooks/blast_radius_guard.py`:** Prioritized `find_lock_manifest(base_dir)` before target-path lookup so cross-worktree absolute paths cannot bypass track boundaries using a sibling track's `.parallel-lock.json`.
+- **`src/sdd_parallel/runner.py` & `src/sdd_parallel/autopilot.py`:** Added `stdin=subprocess.DEVNULL` to `_run_harness_subprocess()` and `"thread_id"` parsing to `extract_session_id_from_stdout()`; switched Codex sandbox flag to `workspace-write` on POSIX (`danger-full-access` on Windows) with `-c approval_policy="never"`.
+- **`src/sdd_parallel/plugin_installer.py` & `tests/test_claude_harness_e2e.py`:** Cleaned Antigravity `plugin.json`/`hooks.json` for `agy plugin validate --strict` and updated Claude E2E tests to verify auto-discovery of `.claude/settings.local.json` without `--settings`.
+- **Documentation & 7-Locale Sync:** Updated `README.md` (all 7 locales), `docs/USER_GUIDE.md`, `ARCHITECTURE.md` (EN + RU), and `docs/dossier/03_INTEGRATION_AND_ECOSYSTEM_SPEC.md` (EN + RU) with accurate `--policy {single-shot,cyclic-review}` flags, `Culprit Isolation` terminology, and honest `CI-Certified` vs `Contract-Verified` harness matrices.
+
 ## [0.2.4] - 2026-12-02
 
 ### Conceptual Highlights (Before → After)
@@ -100,7 +119,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Standalone Merge-Bomb Demo (`sdd-parallel demo`):** Self-contained, zero-API-key demonstration of Type 2 conflict detection and 3-way resolution running in <5 seconds.
 - **CI / CD Automation:** GitHub Actions workflow testing on Ubuntu, Windows, and macOS across Python 3.11, 3.12, and 3.13 with automated packaging and PyPI Trusted Publishing.
 
-[Unreleased]: https://github.com/stopActingSoSmall/sdd-parallel/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/stopActingSoSmall/sdd-parallel/compare/v0.2.5...HEAD
+[0.2.5]: https://github.com/stopActingSoSmall/sdd-parallel/compare/v0.2.4...v0.2.5
+[0.2.4]: https://github.com/stopActingSoSmall/sdd-parallel/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/stopActingSoSmall/sdd-parallel/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/stopActingSoSmall/sdd-parallel/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/stopActingSoSmall/sdd-parallel/compare/v0.1.1...v0.2.1

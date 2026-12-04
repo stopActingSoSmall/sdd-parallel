@@ -4,12 +4,13 @@
 
 <p align="center">
   <a href="https://github.com/stopActingSoSmall/sdd-parallel/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/stopActingSoSmall/sdd-parallel/ci.yml?branch=master&style=flat-square&label=CI" alt="CI"></a>
+  <a href="https://github.com/stopActingSoSmall/sdd-parallel/actions/workflows/harness-integration.yml"><img src="https://img.shields.io/github/actions/workflow/status/stopActingSoSmall/sdd-parallel/harness-integration.yml?branch=master&style=flat-square&label=Harness%20E2E" alt="Harness E2E"></a>
   <a href="https://pypi.org/project/sdd-parallel/"><img src="https://img.shields.io/pypi/v/sdd-parallel?style=flat-square&color=0EA5E9" alt="PyPI version"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square" alt="Python 3.11+"></a>
   <a href="../../../LICENSE"><img src="https://img.shields.io/badge/license-MIT-F59E0B?style=flat-square" alt="License: MIT"></a>
   <a href="#-5-秒で体験api-キー不要注釈付きウォークスルー"><img src="https://img.shields.io/badge/demo-offline%20%3C5s-10B981?style=flat-square" alt="5 秒オフラインデモ"></a>
   <br>
-  <a href="#-既存の開発環境にそのまま適合ベンダーロックインなし"><img src="https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity%20%7C%20Cursor%20%7C%20OpenCode%20%7C%20Kimi-7C3AED?style=flat-square" alt="Claude Code、Codex、Antigravity、Cursor、OpenCode、Kimi に対応"></a>
+  <a href="#-既存の開発環境にそのまま適合ベンダーロックインなし"><img src="https://img.shields.io/badge/harnesses-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity%20%7C%20%2B%20Worktree%2FMCP-7C3AED?style=flat-square" alt="Claude Code、Codex、Antigravity、Worktree/MCP に対応"></a>
   <a href="#-実際の-sdd-プロジェクト構造導入前後の比較"><img src="https://img.shields.io/badge/SDD%20kits-Spec%20Kit%20%7C%20BMAD%20%7C%20GSD%20%7C%20OpenSpec%20%7C%20Beads-0EA5E9?style=flat-square" alt="SDD キット: Spec Kit、BMAD、GSD、OpenSpec、Beads"></a>
 </p>
 
@@ -143,7 +144,7 @@ sdd-parallel merge --wave 1        #    品質ゲート＋3-Way マージ
 **取消 ＆ 可視化：** `abort-wave --wave 1` · `rollback-wave --wave 1 --save-backup`（LIFO＋退避ブランチ） · `inspect --open`（`assets/inspector.html`）。
 
 - **Mode A — 対話型アシスト：** `plan` → `inspect --open` → **CLI Action Bridge** から `prepare` / `merge` をコピーし `.worktrees/track-{a,b}` を監視。
-- **Mode B — 巡回 Autopilot：** `sdd-parallel autopilot --wave 1 --harness {antigravity,claude-code,codex} --execute --policy {single-shot,cyclic} [--max-review-rounds N] [--routing-file FILE]`。
+- **Mode B — Autopilot：** `sdd-parallel autopilot --wave 1 --harness {antigravity,claude-code,codex} --execute [--policy {single-shot,cyclic-review}] [--max-iterations N] [--routing-file FILE]`。
 
 👉 **[`docs/USER_GUIDE.md` (Wave Inspector & モード)](../../USER_GUIDE.md#3-interactive-wave-inspector--orchestration-modes-mode-a-vs-mode-b)** · **[Day-1 復旧ランブック](../../USER_GUIDE.md#4-day-1-troubleshooting--recovery-runbook)**。
 
@@ -203,14 +204,14 @@ my-project/
 | OpenSpec | `/openspec-apply normalize-telemetry` |
 | Beads | `bd update bd-102 --status in-progress` |
 
-> 📦 **Spec Kit Extension (`extension.yml`):** `specify extension add --from https://github.com/stopActingSoSmall/sdd-parallel/archive/refs/tags/v0.2.2.zip`（または `specify extension add sdd-parallel`）で `/specify plan-waves`、`/specify prepare-wave --wave 1`、`/specify merge-wave --wave 1` を追加。
+> 📦 **Spec Kit Extension (`extension.yml`):** `specify extension add --from https://github.com/stopActingSoSmall/sdd-parallel/archive/refs/tags/v0.2.5.zip`（または `specify extension add sdd-parallel`）で `/specify plan-waves`、`/specify prepare-wave --wave 1`、`/specify merge-wave --wave 1` を追加。
 
-| ハーネス | 接続方法 |
-| :--- | :--- |
-| **Claude Code** (`claude`) | `.worktrees/track-a` で `claude` 起動（`blockWritesOutsideWorkingDirectories` + `PreToolUse` + `chmod a-w`）、または `autopilot --wave 1 --harness claude-code`。 |
-| **Codex CLI** (`codex`) | `codex --cd .worktrees/track-b`。`chmod a-w` で保護、`verify-wave` で diff 監査。Autopilot：`--harness codex`。 |
-| **Google Antigravity** (`agy`) | `prepare --wave 1 --antigravity-layout` で `~/.gemini/antigravity/worktrees/<Project>/track-a` に配置、`install-plugin` でフック導入。 |
-| **Cursor, Windsurf, OpenCode, Kimi, Aider, Cline, Trae** | 追加設定不要で `.worktrees/track-{a,b,c}`、`chmod a-w`、`ACTIVE_TRACK.md`、外部 worktree 用 `claim-track`、`verify-wave` が利用可。 |
+| ハーネス | 検証レベル | 接続方法 |
+| :--- | :---: | :--- |
+| **Claude Code** (`claude`) | `CI-Certified (v2.1.81+)` | `.claude/settings.local.json` 自動読み込み（`blockWritesOutsideWorkingDirectories` + `PreToolUse` + `chmod a-w`）、または `autopilot --wave 1 --harness claude-code --execute`。 |
+| **OpenAI Codex CLI** (`codex`) | `CI-Certified (v0.174.0+)` | `.codex/hooks.json` 自動生成（`Bash`/`shell`/`exec_command`/`apply_patch` 向け `PreToolUse`）、`--json` `thread_id`、POSIX 上 `workspace-write`（Windows 上 `danger-full-access`）+ `verify-wave`。 |
+| **Google Antigravity** (`agy`) | `Contract-Verified (v1.5.24)` | `prepare --wave 1 --antigravity-layout` で `~/.gemini/antigravity/worktrees/<Project>/track-a` に配置、`install-plugin` が警告ゼロの `hooks.json` を生成（`agy plugin validate --strict`）。 |
+| **Cursor, Windsurf, OpenCode, Aider, Cline, Trae** | `Zero-Config Worktree / MCP` | 追加設定不要で `.worktrees/track-{a,b,c}`、`chmod a-w`、`ACTIVE_TRACK.md`、外部 worktree 用 `claim-track`、`verify-wave`、stdio MCP を利用可能。 |
 
 👉 接続レシピ（`local` `.worktrees/` vs `--antigravity-layout`, `claim-track`, MCP）：**[`docs/USER_GUIDE.md` §1](../../USER_GUIDE.md#1-harness-connection-recipes-local-slots-vs-antigravity-layout)**。
 
@@ -276,14 +277,14 @@ flowchart TD
 | `sdd-parallel claim-track --wave K` | `--track <id> --worktree <path> [--headless]` — 既存 worktree へロックを適用。 |
 | `sdd-parallel run-guide --wave K` | `[--antigravity-layout]` — スロット別の起動コマンドを表示。 |
 | `sdd-parallel verify-wave --wave K` | `[--defer-ast-violations]` — `.parallel-lock.json`、`merge-base` diff、マージ前 `ast_diff_gate`、およびスコープエスカレーションに対してスロットを監査。 |
-| `sdd-parallel merge --wave K` | `[--skip-gates] [--strict-gates] [--partial-merge\|--no-partial-merge] [--cleanup]` — ゲート検証、AST/状態 3-Way マージ、原因二分探索を伴うデフォルトの部分コミット（または `--no-partial-merge` によるアトミックロールバック）。 |
+| `sdd-parallel merge --wave K` | `[--skip-gates] [--strict-gates] [--partial-merge\|--no-partial-merge] [--cleanup]` — ゲート検証、AST/状態 3-Way マージ、`Culprit Isolation` を伴うデフォルトの部分コミット（または `--no-partial-merge` によるアトミックロールバック）。 |
 | `sdd-parallel abort-wave --wave K` | 固定スロットをその場で `HEAD` にリセット（または `--dynamic-worktrees` でブランチ削除）。 |
 | `sdd-parallel rollback-wave --wave K` | `[--to-commit COMMIT] [--save-backup\|--no-backup]` — LIFO リバート＋退避ブランチ＋状態復元。 |
 | `sdd-parallel merge-status` | `--base B --ours O --theirs T --out OUT` — `sprint-status.yaml` 用 3-Way マージ。 |
 | `sdd-parallel check-lock` | `--file PATH [--tool TOOL]` — ロックマニフェストに対する書き込み可否判定。 |
 | `sdd-parallel install-plugin` | `[--target-dir DIR]` — ポータブル Antigravity プラグイン導入。 |
 | `sdd-parallel init-custom` | `[--specs-dir DIR] [--format {markdown,yaml}] [--test-cmd CMD] [--non-interactive]` — `.parallel/custom-kit.yaml` を初期化。 |
-| `sdd-parallel autopilot --wave K` | `[--harness {antigravity,claude-code,codex}] [--antigravity-layout] [--execute] [--policy {single-shot,cyclic}] [--max-review-rounds N]` — トラック自動起動。 |
+| `sdd-parallel autopilot --wave K` | `[--harness {antigravity,claude-code,codex}] [--antigravity-layout] [--execute] [--policy {single-shot,cyclic-review}] [--max-iterations N]` — トラック自動起動。 |
 | `sdd-parallel bench` | `[--since REV] [--until REV] [--demo] [--format {text,json}] [--output-file FILE]` — 静的モデルに対するマージボム遡及ベンチマーク。 |
 | `sdd-parallel inspect` | `[--plan PATH] [--output PATH] [--open]` — HTML Wave Inspector を開く。 |
 
@@ -291,25 +292,25 @@ flowchart TD
 
 ---
 
-## 🚢 リリースマトリクス：実装済み (v0.2.2) vs ロードマップ (v0.3+)
+## 🚢 リリースマトリクス：実装済み (v0.2.5) vs ロードマップ
 
-### ✅ `v0.1.0 – v0.2.2` で実装済み
+### ✅ `v0.1.0 – v0.2.5` で実装済み
 - [x] BSP スケジューラ（Kahn 非巡回性）+ AST ホットスポットスキャナ + `code-review-graph v2.3.9` サイドカー + Spine バケットロック（クラス C）& `NAMESPACE_COLLISION`（クラス D）。
 - [x] マージ前 `ast_diff_gate.py`：仮想 Tarjan インポート循環（クラス G）、シグネチャ／デフォルト値ドリフト（クラス A/B）、AST シングル重複ヘルパー（クラス F）、ロックファイル競合（クラス H）。
-- [x] Partial Barrier Merge（CLI `merge` のデフォルト、`--no-partial-merge` でアトミックロールバック）、OCC 中心性順序付け、決定論的原因二分探索、`.parallel/barrier-feedback-<story_id>.json` NACK 注入、および DAG テール再スケジュール（`reschedule_remaining_waves`）。
-- [x] Python AST 対応 3-Way `ADDITIVE_REGISTRY` マージャー（`registry_merger.py`、フェイルクローズフォールバック）+ ファイル内 AST 関数独立性検査（`are_functions_isolated`）およびレシーバーヒント付きルーターデコレーター。
+- [x] Partial Barrier Merge（CLI `merge` のデフォルト、`--no-partial-merge` でアトミックロールバック）、OCC 中心性順序付け、決定論的 `Culprit Isolation`、`.parallel/barrier-feedback-<story_id>.json` NACK 注入、および DAG テール再スケジュール（`reschedule_remaining_waves`）。
+- [x] Python AST 対応 3-Way `ADDITIVE_REGISTRY` マージャー（`registry_merger.py`、フェイルクローズフォールバック）+ フェイルクローズのファイル内 AST 関数独立性検査（`are_functions_isolated`）およびレシーバーヒント付きルーターデコレーター。
 - [x] 固定スロット（`track-a/b/c`）、その場リセット、`info/exclude` 不可視化、`.venv`/`node_modules` の NTFS Junctions (Windows, no admin) / POSIX symlinks。
-- [x] 三層 Scope Guard（`PreToolUse` + Terminal Guard + `chmod a-w`）、シンボルリンカー、`.tmp/scope-escalation.json`。
+- [x] 三層 Scope Guard（`PreToolUse` + `Bash`/`shell`/`exec_command`/`apply_patch`/`notebook_edit` 対応 Terminal Guard + `chmod a-w`）、シンボルリンカー、`.tmp/scope-escalation.json`。
 - [x] 単調 3-Way ステータスマージャー（YAML, Markdown, `STATE.md`, JSONL）+ LIFO ロールバック。
-- [x] 5 SDD アダプター（Spec Kit + `extension.yml`, BMAD + `mattpocock/skills` + `bmad-loop`, GSD, OpenSpec, Beads）。
-- [x] オフライン `demo --kit all`、`bench` バックテスト、HTML Wave Inspector（`inspect --open`）、`--scaffold-only`。
-- [x] マルチウィンドウ＆Depth-0 オートパイロット（`agy`, Claude Code, Codex）— `--routing-file`, `TaskStructuralSignals`, `--policy cyclic` (`ADR-0009`)。
-- [x] クリーンクローン CI（Ubuntu/macOS/Windows, Python 3.11–3.13）＆ PyPI Trusted Publishing。
+- [x] 6 SDD アダプター（Spec Kit + `extension.yml`, BMAD v7/`stories.yaml`/`bmad-loop`, GSD, OpenSpec, Beads, Custom `init-custom`）と `AmbiguousMultiKitError` 厳格マルチキット保護。
+- [x] オフライン `demo --kit all`、`bench` バックテスト、HTML Wave Inspector（`inspect --open`）、`--scaffold-only`、および EN/RU `docs/DESIGN_QA.md`。
+- [x] 宣言的 `HARNESS_REGISTRY`（`harnesses.py`）+ 3 層ハーネス検証ピラミッド（モック API に対する `CI-Certified` Claude Code / Codex E2E + `Contract-Verified` Antigravity 厳格プラグイン）、`--routing-file`、`TaskStructuralSignals`、`stdin=DEVNULL`。
+- [x] クリーンクローン CI（Ubuntu/macOS/Windows, Python 3.11–3.13）、`harness-integration.yml` E2E ゲート＆ PyPI Trusted Publishing。
 
-### 🚧 `v0.3+` ロードマップ
-- [ ] 厳格なキット自動検出（サイレントフォールバック廃止、TTY 曖昧性解消）
-- [ ] ネイティブ多言語 Tree-sitter AST＆自動 CRG インデックス化（TS/JS, Go, Rust）
-- [ ] オプション System-1 事前抽出器（`--extractor none|gliner|clairic`）＆適応型 `--max-tracks auto`
+### 🚧 `v0.2.6` ＆ `v0.3+` ロードマップ
+- [ ] **`v0.2.6`（オープンソースハーネス拡張）：** **OpenCode**（`anomalyco/opencode` / `@opencode/cli`）向けネイティブドライバーと E2E 認証、さらに **DeepSeek Harness**（`deepseek-ai/deepseek-harness`）および **Gemini CLI**（`google-gemini/gemini-cli`）の Discovery Spike と統合。
+- [ ] **`v0.3.0`：** System-1 意図抽出器（`TaskIntentVector`）＆ Decision-1 ペアワイズ競合分類器（`INTENT_COLLISION`）。
+- [ ] **`v0.3.1+`：** `BoundedCyclicReviewPolicy` CLI レビュアー接続、Antigravity `/swarm` ブリーフエクスポーター（`--format swarm-brief`）、多言語 Tree-sitter AST。
 
 ---
 

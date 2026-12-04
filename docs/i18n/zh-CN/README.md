@@ -4,12 +4,13 @@
 
 <p align="center">
   <a href="https://github.com/stopActingSoSmall/sdd-parallel/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/stopActingSoSmall/sdd-parallel/ci.yml?branch=master&style=flat-square&label=CI" alt="CI"></a>
+  <a href="https://github.com/stopActingSoSmall/sdd-parallel/actions/workflows/harness-integration.yml"><img src="https://img.shields.io/github/actions/workflow/status/stopActingSoSmall/sdd-parallel/harness-integration.yml?branch=master&style=flat-square&label=Harness%20E2E" alt="Harness E2E"></a>
   <a href="https://pypi.org/project/sdd-parallel/"><img src="https://img.shields.io/pypi/v/sdd-parallel?style=flat-square&color=0EA5E9" alt="PyPI version"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square" alt="Python 3.11+"></a>
   <a href="../../../LICENSE"><img src="https://img.shields.io/badge/license-MIT-F59E0B?style=flat-square" alt="License: MIT"></a>
   <a href="#-5-秒极速体验零-api-key带详细注释的演练"><img src="https://img.shields.io/badge/demo-offline%20%3C5s-10B981?style=flat-square" alt="Offline demo under 5 seconds"></a>
   <br>
-  <a href="#-无缝融入现有工具链零供应商锁定"><img src="https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity%20%7C%20Cursor%20%7C%20OpenCode%20%7C%20Kimi-7C3AED?style=flat-square" alt="Works with Claude Code, Codex, Antigravity, Cursor, OpenCode, Kimi"></a>
+  <a href="#-无缝融入现有工具链零供应商锁定"><img src="https://img.shields.io/badge/harnesses-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity%20%7C%20%2B%20Worktree%2FMCP-7C3AED?style=flat-square" alt="Supported harnesses: Claude Code, Codex, Antigravity, and Worktree/MCP tools"></a>
   <a href="#-直观呈现您的-sdd-项目结构改造前后对比"><img src="https://img.shields.io/badge/SDD%20kits-Spec%20Kit%20%7C%20BMAD%20%7C%20GSD%20%7C%20OpenSpec%20%7C%20Beads-0EA5E9?style=flat-square" alt="SDD kits: Spec Kit, BMAD, GSD, OpenSpec, Beads"></a>
 </p>
 
@@ -143,7 +144,7 @@ sdd-parallel merge --wave 1        #    质量门禁与三方合并回 main
 **撤销与检查：** `abort-wave --wave 1` · `rollback-wave --wave 1 --save-backup`（LIFO 逆序 + 安全备份分支）· `inspect --open`（`assets/inspector.html`）。
 
 - **Mode A — 交互式辅助模式：** `plan` → `inspect --open` → 通过 **CLI Action Bridge** 复制 `prepare` / `merge` 命令，人工监督 `.worktrees/track-{a,b}`。
-- **Mode B — 循环 Autopilot 模式：** `sdd-parallel autopilot --wave 1 --harness {antigravity,claude-code,codex} --execute --policy {single-shot,cyclic} [--max-review-rounds N] [--routing-file FILE]`。
+- **Mode B — Autopilot：** `sdd-parallel autopilot --wave 1 --harness {antigravity,claude-code,codex} --execute [--policy {single-shot,cyclic-review}] [--max-iterations N] [--routing-file FILE]`。
 
 👉 详见 **[`docs/USER_GUIDE.md`](../../USER_GUIDE.md#3-interactive-wave-inspector--orchestration-modes-mode-a-vs-mode-b)**（Wave Inspector 与编排模式）及 **[首日故障恢复手册](../../USER_GUIDE.md#4-day-1-troubleshooting--recovery-runbook)**。
 
@@ -203,14 +204,14 @@ my-project/
 | OpenSpec | `/openspec-apply normalize-telemetry` |
 | Beads | `bd update bd-102 --status in-progress` |
 
-> 📦 **Spec Kit 扩展 (`extension.yml`)：** `specify extension add --from https://github.com/stopActingSoSmall/sdd-parallel/archive/refs/tags/v0.2.2.zip`（或 `specify extension add sdd-parallel`）添加 `/specify plan-waves`、`/specify prepare-wave --wave 1`、`/specify merge-wave --wave 1`。
+> 📦 **Spec Kit 扩展 (`extension.yml`)：** `specify extension add --from https://github.com/stopActingSoSmall/sdd-parallel/archive/refs/tags/v0.2.5.zip`（或 `specify extension add sdd-parallel`）添加 `/specify plan-waves`、`/specify prepare-wave --wave 1`、`/specify merge-wave --wave 1`。
 
-| 智能体运行时 (Harness) | 接入方式 |
-| :--- | :--- |
-| **Claude Code** (`claude`) | 在 `.worktrees/track-a` 中运行 `claude`（`blockWritesOutsideWorkingDirectories` + `PreToolUse` + `chmod a-w`），或执行 `autopilot --wave 1 --harness claude-code`。 |
-| **Codex CLI** (`codex`) | `codex --cd .worktrees/track-b`；`chmod a-w` 锁定契约，`verify-wave` 审计 diff。Autopilot：`--harness codex`。 |
-| **Google Antigravity** (`agy`) | `prepare --wave 1 --antigravity-layout` 将槽位建于 `~/.gemini/antigravity/worktrees/<Project>/track-a`；`install-plugin` 安装范围守卫钩子。 |
-| **Cursor, Windsurf, OpenCode, Kimi, Aider, Cline, Trae** | 零配置 `.worktrees/track-{a,b,c}`、`chmod a-w`、`ACTIVE_TRACK.md`、支持外部工作树的 `claim-track` 以及 `verify-wave`。 |
+| 智能体运行时 (Harness) | 验证级别 | 接入方式 |
+| :--- | :---: | :--- |
+| **Claude Code** (`claude`) | `CI-Certified (v2.1.81+)` | 自动发现 `.claude/settings.local.json`（`blockWritesOutsideWorkingDirectories` + `PreToolUse` + `chmod a-w`），或执行 `autopilot --wave 1 --harness claude-code --execute`。 |
+| **OpenAI Codex CLI** (`codex`) | `CI-Certified (v0.174.0+)` | 自动配置 `.codex/hooks.json`（`PreToolUse` 拦截 `Bash`/`shell`/`exec_command`/`apply_patch`）、`--json` `thread_id`、POSIX 上 `workspace-write`（Windows 上 `danger-full-access`）+ `verify-wave`。 |
+| **Google Antigravity** (`agy`) | `Contract-Verified (v1.5.24)` | `prepare --wave 1 --antigravity-layout` 将槽位建于 `~/.gemini/antigravity/worktrees/<Project>/track-a`；`install-plugin` 生成无警告 `hooks.json`（`agy plugin validate --strict`）。 |
+| **Cursor, Windsurf, OpenCode, Aider, Cline, Trae** | `Zero-Config Worktree / MCP` | 零配置 `.worktrees/track-{a,b,c}`、`chmod a-w`、`ACTIVE_TRACK.md`、外部工作树 `claim-track`、`verify-wave` 与 stdio MCP。 |
 
 👉 连接配置方案（本地 `.worktrees/` vs `--antigravity-layout`、`claim-track`、MCP）见 **[《用户指南》第 1 节](../../USER_GUIDE.md#1-harness-connection-recipes-local-slots-vs-antigravity-layout)**。
 
@@ -276,14 +277,14 @@ flowchart TD
 | `sdd-parallel claim-track --wave K` | `--track <id> --worktree <path> [--headless]` — 锁定外部已有工作树。 |
 | `sdd-parallel run-guide --wave K` | `[--antigravity-layout]` — 打印各槽位原生启动命令。 |
 | `sdd-parallel verify-wave --wave K` | `[--defer-ast-violations]` — 对照 `.parallel-lock.json`、`merge-base` diff、预合并 `ast_diff_gate` 及范围提权（scope escalations）审计槽位。 |
-| `sdd-parallel merge --wave K` | `[--skip-gates] [--strict-gates] [--partial-merge\|--no-partial-merge] [--cleanup]` — 门禁校验、AST/状态三方合并、默认部分提交与故障二分定位（或使用 `--no-partial-merge` 执行原子回滚）。 |
+| `sdd-parallel merge --wave K` | `[--skip-gates] [--strict-gates] [--partial-merge\|--no-partial-merge] [--cleanup]` — 门禁校验、AST/状态三方合并、默认部分提交与 `Culprit Isolation`（或使用 `--no-partial-merge` 执行原子回滚）。 |
 | `sdd-parallel abort-wave --wave K` | 将固定槽位就地重置为 `HEAD`（或在 `--dynamic-worktrees` 下删除动态分支）。 |
 | `sdd-parallel rollback-wave --wave K` | `[--to-commit COMMIT] [--save-backup\|--no-backup]` — LIFO 回滚 + 备份分支 + 状态重置。 |
 | `sdd-parallel merge-status` | `--base B --ours O --theirs T --out OUT` — `sprint-status.yaml` 三方合并。 |
 | `sdd-parallel check-lock` | `--file PATH [--tool TOOL]` — 对照活跃锁清单校验写入权限。 |
 | `sdd-parallel install-plugin` | `[--target-dir DIR]` — 安装便携式 Antigravity 插件。 |
 | `sdd-parallel init-custom` | `[--specs-dir DIR] [--format {markdown,yaml}] [--test-cmd CMD] [--non-interactive]` — 初始化 `.parallel/custom-kit.yaml`。 |
-| `sdd-parallel autopilot --wave K` | `[--harness {antigravity,claude-code,codex}] [--antigravity-layout] [--execute] [--policy {single-shot,cyclic}] [--max-review-rounds N]` — 启动并行轨道。 |
+| `sdd-parallel autopilot --wave K` | `[--harness {antigravity,claude-code,codex}] [--antigravity-layout] [--execute] [--policy {single-shot,cyclic-review}] [--max-iterations N]` — 启动并行轨道。 |
 | `sdd-parallel bench` | `[--since REV] [--until REV] [--demo] [--format {text,json}] [--output-file FILE]` — 对比静态模型的 Merge-Bomb 回测。 |
 | `sdd-parallel inspect` | `[--plan PATH] [--output PATH] [--open]` — 打开 HTML Wave Inspector。 |
 
@@ -291,26 +292,25 @@ flowchart TD
 
 ---
 
-## 🚢 发布矩阵：已实现 (v0.2.2) vs 规划路线图 (v0.3+)
+## 🚢 发布矩阵：已实现 (v0.2.5) vs 规划路线图
 
-### ✅ 已在 `v0.1.0 – v0.2.2` 中发布
+### ✅ 已在 `v0.1.0 – v0.2.5` 中发布
 - [x] BSP 波次调度器（Kahn 无环检查）+ AST 热点扫描器 + `code-review-graph v2.3.9` 伴生进程 + 骨干桶锁（Class C）与 `NAMESPACE_COLLISION`（Class D）。
 - [x] 预合并 `ast_diff_gate.py`：虚拟 Tarjan 导入循环（Class G）、签名/默认值漂移（Class A/B）、AST Shingle 重复辅助函数（Class F）、锁文件碰撞（Class H）。
-- [x] `Partial Barrier Merge`（CLI `merge` 默认启用，`--no-partial-merge` 用于原子回滚）、OCC 中心度排序、确定性故障二分定位、`.parallel/barrier-feedback-<story_id>.json` NACK 注入及 DAG 尾部重调度（`reschedule_remaining_waves`）。
-- [x] Python AST 感知的三方 `ADDITIVE_REGISTRY` 合并器（`registry_merger.py`，故障关闭回退）+ 文件内 AST 函数隔离检查（`are_functions_isolated`）与基于接收者提示的路由装饰器。
+- [x] `Partial Barrier Merge`（CLI `merge` 默认启用，`--no-partial-merge` 用于原子回滚）、OCC 中心度排序、确定性 `Culprit Isolation`、`.parallel/barrier-feedback-<story_id>.json` NACK 注入及 DAG 尾部重调度（`reschedule_remaining_waves`）。
+- [x] Python AST 感知的三方 `ADDITIVE_REGISTRY` 合并器（`registry_merger.py`，故障关闭回退）+ 故障关闭的文件内 AST 函数隔离检查（`are_functions_isolated`）与基于接收者提示的路由装饰器。
 - [x] 固定槽位（`track-a/b/c`）原地重置、`info/exclude` 掩码与 `.venv`/`node_modules` 的 NTFS Junctions (Windows, no admin) / POSIX symlinks。
-- [x] 三层 Scope Guard（`PreToolUse` + 终端守卫 + `chmod a-w`）、符号链接器、`.tmp/scope-escalation.json`。
+- [x] 三层 Scope Guard（`PreToolUse` + 终端守卫覆盖 `Bash`/`shell`/`exec_command`/`apply_patch`/`notebook_edit` + `chmod a-w`）、符号链接器、`.tmp/scope-escalation.json`。
 - [x] 单调三方状态合并器（YAML、Markdown、`STATE.md`、JSONL）+ LIFO 事务性回滚。
-- [x] 5 大 SDD 适配器（Spec Kit + `extension.yml`、BMAD + `mattpocock/skills` + `bmad-loop`、GSD、OpenSpec、Beads）。
-- [x] 离线 `demo --kit all`、`bench` 8 类回测（A–H，0 FN）、HTML Wave Inspector（`inspect --open`）、`--scaffold-only`。
-- [x] 多窗口与 Depth-0 Autopilot（`agy`、Claude Code、Codex），支持 `--routing-file`、`TaskStructuralSignals`、`--policy cyclic`（`ADR-0009`）。
-- [x] 全新克隆 CI（Ubuntu/macOS/Windows，Python 3.11–3.13）与 PyPI Trusted Publishing。
+- [x] 6 大 SDD 适配器（Spec Kit + `extension.yml`、BMAD v7/`stories.yaml`/`bmad-loop`、GSD、OpenSpec、Beads、Custom `init-custom`）与 `AmbiguousMultiKitError` 严格多套件保护。
+- [x] 离线 `demo --kit all`、`bench` 8 类回测（A–H，0 FN）、HTML Wave Inspector（`inspect --open`）、`--scaffold-only` 及中英/俄双语 `docs/DESIGN_QA.md`。
+- [x] 声明式 `HARNESS_REGISTRY`（`harnesses.py`）+ 三级验证金字塔（针对 mock API 的 `CI-Certified` Claude Code 与 Codex E2E + `Contract-Verified` Antigravity 严格插件），支持 `--routing-file`、`TaskStructuralSignals` 与 `stdin=DEVNULL`。
+- [x] 全新克隆 CI（Ubuntu/macOS/Windows，Python 3.11–3.13）、`harness-integration.yml` E2E 门禁与 PyPI Trusted Publishing。
 
-### 🚧 规划路线图 (`v0.3+`)
-- [ ] 严格套件自动检测（零静默回退，TTY 消歧）
-- [ ] System-1 意图提取器（`TaskIntentVector`）与 Decision-1 成对碰撞分类器
-- [ ] 原生多语言 Tree-sitter AST 与自动 CRG 索引（TS/JS、Go、Rust）
-- [ ] 自适应 `--max-tracks auto` 与 Antigravity `/swarm` 简报导出器（`--format swarm-brief`）
+### 🚧 `v0.2.6` 与 `v0.3+` 规划路线图
+- [ ] **`v0.2.6`（开源运行时扩展）：** 为 **OpenCode**（`anomalyco/opencode` / `@opencode/cli`）提供原生驱动与 E2E 认证，并对 **DeepSeek Harness**（`deepseek-ai/deepseek-harness`）和 **Gemini CLI**（`google-gemini/gemini-cli`）开展 Discovery Spike 与集成。
+- [ ] **`v0.3.0`：** System-1 意图提取器（`TaskIntentVector`）与 Decision-1 成对碰撞分类器（`INTENT_COLLISION`）。
+- [ ] **`v0.3.1+`：** `BoundedCyclicReviewPolicy` 原生 CLI 评审接入、Antigravity `/swarm` 简报导出器（`--format swarm-brief`）及多语言 Tree-sitter AST。
 
 ---
 

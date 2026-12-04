@@ -4,12 +4,13 @@
 
 <p align="center">
   <a href="https://github.com/stopActingSoSmall/sdd-parallel/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/stopActingSoSmall/sdd-parallel/ci.yml?branch=master&style=flat-square&label=CI" alt="CI"></a>
+  <a href="https://github.com/stopActingSoSmall/sdd-parallel/actions/workflows/harness-integration.yml"><img src="https://img.shields.io/github/actions/workflow/status/stopActingSoSmall/sdd-parallel/harness-integration.yml?branch=master&style=flat-square&label=Harness%20E2E" alt="Harness E2E"></a>
   <a href="https://pypi.org/project/sdd-parallel/"><img src="https://img.shields.io/pypi/v/sdd-parallel?style=flat-square&color=0EA5E9" alt="Versão PyPI"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square" alt="Python 3.11+"></a>
   <a href="../../../LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-MIT-F59E0B?style=flat-square" alt="Licença: MIT"></a>
   <a href="#-experimente-em-5-segundos-zero-chaves-de-api-passo-a-passo-anotado"><img src="https://img.shields.io/badge/demo-offline%20%3C5s-10B981?style=flat-square" alt="Demo offline em menos de 5 segundos"></a>
   <br>
-  <a href="#-encaixa-se-perfeitamente-na-sua-stack-atual-zero-lock-in"><img src="https://img.shields.io/badge/compat%C3%ADvel%20com-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity%20%7C%20Cursor%20%7C%20OpenCode%20%7C%20Kimi-7C3AED?style=flat-square" alt="Compatível com Claude Code, Codex, Antigravity, Cursor, OpenCode, Kimi"></a>
+  <a href="#-encaixa-se-perfeitamente-na-sua-stack-atual-zero-lock-in"><img src="https://img.shields.io/badge/harnesses-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity%20%7C%20%2B%20Worktree%2FMCP-7C3AED?style=flat-square" alt="Harnesses: Claude Code, Codex, Antigravity e Worktree/MCP"></a>
   <a href="#-veja-o-layout-exato-do-seu-projeto-sdd-antes-e-depois"><img src="https://img.shields.io/badge/kits%20SDD-Spec%20Kit%20%7C%20BMAD%20%7C%20GSD%20%7C%20OpenSpec%20%7C%20Beads-0EA5E9?style=flat-square" alt="Kits SDD: Spec Kit, BMAD, GSD, OpenSpec, Beads"></a>
 </p>
 
@@ -143,7 +144,7 @@ sdd-parallel merge --wave 1        #    Quality gates e merge 3-vias na main
 **Desfazer e Inspecionar:** `abort-wave --wave 1` · `rollback-wave --wave 1 --save-backup` (LIFO + branch de backup) · `inspect --open` (`assets/inspector.html`).
 
 - **Modo A — Assistido Interativo:** `plan` → `inspect --open` → copie `prepare` / `merge` pela **CLI Action Bridge** e supervisione `.worktrees/track-{a,b}`.
-- **Modo B — Autopilot Cíclico:** `sdd-parallel autopilot --wave 1 --harness {antigravity,claude-code,codex} --execute --policy {single-shot,cyclic} [--max-review-rounds N] [--routing-file FILE]`.
+- **Modo B — Autopilot:** `sdd-parallel autopilot --wave 1 --harness {antigravity,claude-code,codex} --execute [--policy {single-shot,cyclic-review}] [--max-iterations N] [--routing-file FILE]`.
 
 👉 Veja **[`docs/USER_GUIDE.md`](../../USER_GUIDE.md#3-interactive-wave-inspector--orchestration-modes-mode-a-vs-mode-b)** (Wave Inspector e Modos) e **[Runbook de Recuperação Dia-1](../../USER_GUIDE.md#4-day-1-troubleshooting--recovery-runbook)**.
 
@@ -203,14 +204,14 @@ Legenda: 🔒 somente leitura (`chmod a-w` + rejeição no `PreToolUse`) · 👻
 | OpenSpec | `/openspec-apply normalize-telemetry` |
 | Beads | `bd update bd-102 --status in-progress` |
 
-> 📦 **Extensão do Spec Kit (`extension.yml`):** `specify extension add --from https://github.com/stopActingSoSmall/sdd-parallel/archive/refs/tags/v0.2.2.zip` (ou `specify extension add sdd-parallel`) adiciona `/specify plan-waves`, `/specify prepare-wave --wave 1`, `/specify merge-wave --wave 1`.
+> 📦 **Extensão do Spec Kit (`extension.yml`):** `specify extension add --from https://github.com/stopActingSoSmall/sdd-parallel/archive/refs/tags/v0.2.5.zip` (ou `specify extension add sdd-parallel`) adiciona `/specify plan-waves`, `/specify prepare-wave --wave 1`, `/specify merge-wave --wave 1`.
 
-| Harness | Como se integra |
-| :--- | :--- |
-| **Claude Code** (`claude`) | Execute `claude` em `.worktrees/track-a` (`blockWritesOutsideWorkingDirectories` + `PreToolUse` + `chmod a-w`), ou `autopilot --wave 1 --harness claude-code`. |
-| **Codex CLI** (`codex`) | `codex --cd .worktrees/track-b`; `chmod a-w` protege contratos, `verify-wave` audita diffs. Autopilot: `--harness codex`. |
-| **Google Antigravity** (`agy`) | `prepare --wave 1 --antigravity-layout` coloca slots em `~/.gemini/antigravity/worktrees/<Project>/track-a`; `install-plugin` adiciona o hook scope-guard. |
-| **Cursor, Windsurf, OpenCode, Kimi, Aider, Cline, Trae** | Zero-config `.worktrees/track-{a,b,c}`, `chmod a-w`, `ACTIVE_TRACK.md`, `claim-track` para worktrees externas e `verify-wave`. |
+| Harness | Nível de verificação | Como se integra |
+| :--- | :---: | :--- |
+| **Claude Code** (`claude`) | `CI-Certified (v2.1.81+)` | Autodescoberta de `.claude/settings.local.json` (`blockWritesOutsideWorkingDirectories` + `PreToolUse` + `chmod a-w`), ou `autopilot --wave 1 --harness claude-code --execute`. |
+| **OpenAI Codex CLI** (`codex`) | `CI-Certified (v0.174.0+)` | Provisionamento automático de `.codex/hooks.json` (`PreToolUse` para `Bash`/`shell`/`exec_command`/`apply_patch`), `--json` `thread_id`, `workspace-write` no POSIX (`danger-full-access` no Windows) + `verify-wave`. |
+| **Google Antigravity** (`agy`) | `Contract-Verified (v1.5.24)` | `prepare --wave 1 --antigravity-layout` coloca slots em `~/.gemini/antigravity/worktrees/<Project>/track-a`; `install-plugin` gera `hooks.json` limpo (`agy plugin validate --strict`). |
+| **Cursor, Windsurf, OpenCode, Aider, Cline, Trae** | `Zero-Config Worktree / MCP` | Zero-config `.worktrees/track-{a,b,c}`, `chmod a-w`, `ACTIVE_TRACK.md`, `claim-track` para worktrees externas, `verify-wave` e MCP stdio. |
 
 👉 Receitas (`local` `.worktrees/` vs `--antigravity-layout`, `claim-track`, MCP) na **[Seção 1 de `docs/USER_GUIDE.md`](../../USER_GUIDE.md#1-harness-connection-recipes-local-slots-vs-antigravity-layout)**.
 
@@ -276,14 +277,14 @@ Opções compartilhadas: `--repo REPO`, `--max-tracks N`, `--kit KIT`, `--routin
 | `sdd-parallel claim-track --wave K` | `--track <id> --worktree <path> [--headless]` — Vincula worktree externa existente. |
 | `sdd-parallel run-guide --wave K` | `[--antigravity-layout]` — Exibe comando nativo de execução por slot. |
 | `sdd-parallel verify-wave --wave K` | `[--defer-ast-violations]` — Audita slots contra `.parallel-lock.json`, diff do `merge-base`, `ast_diff_gate` pré-merge e escalonamentos de escopo. |
-| `sdd-parallel merge --wave K` | `[--skip-gates] [--strict-gates] [--partial-merge\|--no-partial-merge] [--cleanup]` — Quality gates, merge 3-vias de AST/status, commit parcial padrão com bisseção de culpados (ou rollback atômico com `--no-partial-merge`). |
+| `sdd-parallel merge --wave K` | `[--skip-gates] [--strict-gates] [--partial-merge\|--no-partial-merge] [--cleanup]` — Quality gates, merge 3-vias de AST/status, commit parcial padrão com `Culprit Isolation` (ou rollback atômico com `--no-partial-merge`). |
 | `sdd-parallel abort-wave --wave K` | Redefine slots fixos in-place para `HEAD` (ou exclui branches em `--dynamic-worktrees`). |
 | `sdd-parallel rollback-wave --wave K` | `[--to-commit COMMIT] [--save-backup\|--no-backup]` — Reversão LIFO + branch de segurança + reset de status. |
 | `sdd-parallel merge-status` | `--base B --ours O --theirs T --out OUT` — Merge 3-vias para `sprint-status.yaml`. |
 | `sdd-parallel check-lock` | `--file PATH [--tool TOOL]` — Valida gravação contra manifesto de bloqueio ativo. |
 | `sdd-parallel install-plugin` | `[--target-dir DIR]` — Instala plugin portátil do Antigravity. |
 | `sdd-parallel init-custom` | `[--specs-dir DIR] [--format {markdown,yaml}] [--test-cmd CMD] [--non-interactive]` — Inicializa `.parallel/custom-kit.yaml`. |
-| `sdd-parallel autopilot --wave K` | `[--harness {antigravity,claude-code,codex}] [--antigravity-layout] [--execute] [--policy {single-shot,cyclic}] [--max-review-rounds N]` — Dispara trilhas. |
+| `sdd-parallel autopilot --wave K` | `[--harness {antigravity,claude-code,codex}] [--antigravity-layout] [--execute] [--policy {single-shot,cyclic-review}] [--max-iterations N]` — Dispara trilhas. |
 | `sdd-parallel bench` | `[--since REV] [--until REV] [--demo] [--format {text,json}] [--output-file FILE]` — Backtest de Merge-Bomb vs modelo estático. |
 | `sdd-parallel inspect` | `[--plan PATH] [--output PATH] [--open]` — Abre o Wave Inspector HTML. |
 
@@ -291,26 +292,25 @@ Opções compartilhadas: `--repo REPO`, `--max-tracks N`, `--kit KIT`, `--routin
 
 ---
 
-## 🚢 Matriz de lançamento: Entregue (v0.2.2) vs Roadmap (v0.3+)
+## 🚢 Matriz de lançamento: Entregue (v0.2.5) vs Roadmap
 
-### ✅ Entregue na `v0.1.0 – v0.2.2`
+### ✅ Entregue na `v0.1.0 – v0.2.5`
 - [x] Agendador de ondas BSP (aciclicidade de Kahn) + scanner AST de hotspots + sidecar `code-review-graph v2.3.9` + travas Spine Bucket (Classe C) e `NAMESPACE_COLLISION` (Classe D).
 - [x] `ast_diff_gate.py` pré-merge: ciclos virtuais de importação Tarjan (Classe G), deriva de assinaturas/padrões (Classes A/B), helpers duplicados por AST-shingle (Classe F) e colisões de lockfiles (Classe H).
-- [x] `Partial Barrier Merge` (padrão na CLI `merge`, `--no-partial-merge` para rollback atômico), ordenação por centralidade OCC, bisseção determinística de culpados, injeção NACK `.parallel/barrier-feedback-<story_id>.json` e replanejamento da cauda do DAG (`reschedule_remaining_waves`).
-- [x] Merger 3-vias `ADDITIVE_REGISTRY` consciente de AST para Python (`registry_merger.py`, fallback fail-closed) + isolamento de funções AST intra-arquivo (`are_functions_isolated`) e decorators de roteador com dicas de receptor.
+- [x] `Partial Barrier Merge` (padrão na CLI `merge`, `--no-partial-merge` para rollback atômico), ordenação por centralidade OCC, `Culprit Isolation` determinística, injeção NACK `.parallel/barrier-feedback-<story_id>.json` e replanejamento da cauda do DAG (`reschedule_remaining_waves`).
+- [x] Merger 3-vias `ADDITIVE_REGISTRY` consciente de AST para Python (`registry_merger.py`, fallback fail-closed) + isolamento fail-closed de funções AST intra-arquivo (`are_functions_isolated`) e decorators de roteador com dicas de receptor.
 - [x] Slots fixos (`track-a/b/c`) com reset in-place, mascaramento `info/exclude` e `.venv`/`node_modules` via NTFS Junctions (Windows, no admin) / POSIX symlinks.
-- [x] Scope Guard em 3 níveis (`PreToolUse` + Terminal Guard + `chmod a-w`), linker de símbolos e `.tmp/scope-escalation.json`.
+- [x] Scope Guard em 3 níveis (`PreToolUse` + Terminal Guard cobrindo `Bash`/`shell`/`exec_command`/`apply_patch`/`notebook_edit` + `chmod a-w`), linker de símbolos e `.tmp/scope-escalation.json`.
 - [x] Merger monótono de status 3-vias (YAML, Markdown, `STATE.md`, JSONL) + rollback transacional LIFO.
-- [x] 5 adaptadores SDD (Spec Kit + `extension.yml`, BMAD + `mattpocock/skills` + `bmad-loop`, GSD, OpenSpec, Beads).
-- [x] `demo --kit all` offline, backtest `bench` de 8 classes (A–H, 0 FN), Wave Inspector HTML (`inspect --open`), `--scaffold-only`.
-- [x] Autopilot multi-janela e Depth-0 (`agy`, Claude Code, Codex) com `--routing-file`, `TaskStructuralSignals`, `--policy cyclic` (`ADR-0009`).
-- [x] CI clean-clone (Ubuntu/macOS/Windows, Python 3.11–3.13) e PyPI Trusted Publishing.
+- [x] 6 adaptadores SDD (Spec Kit + `extension.yml`, BMAD v7/`stories.yaml`/`bmad-loop`, GSD, OpenSpec, Beads, Custom `init-custom`) com guarda estrita `AmbiguousMultiKitError`.
+- [x] `demo --kit all` offline, backtest `bench` de 8 classes (A–H, 0 FN), Wave Inspector HTML (`inspect --open`), `--scaffold-only` e `docs/DESIGN_QA.md` bilíngue.
+- [x] `HARNESS_REGISTRY` declarativo (`harnesses.py`) + pirâmide de verificação em 3 níveis (`CI-Certified` Claude Code e Codex E2E contra APIs mock + plugin estrito `Contract-Verified` Antigravity) com `--routing-file`, `TaskStructuralSignals` e `stdin=DEVNULL`.
+- [x] CI clean-clone (Ubuntu/macOS/Windows, Python 3.11–3.13), gate E2E `harness-integration.yml` e PyPI Trusted Publishing.
 
-### 🚧 Planejado para `v0.3+`
-- [ ] Detecção automática estrita de kit (zero fallback silencioso, desambiguação TTY)
-- [ ] Extrator de intenção System-1 (`TaskIntentVector`) e classificador de colisões por pares Decision-1
-- [ ] AST poliglota nativa Tree-sitter e indexação Auto-CRG (TS/JS, Go, Rust)
-- [ ] `--max-tracks auto` adaptativo e exportador de briefs `/swarm` do Antigravity (`--format swarm-brief`)
+### 🚧 Planejado para `v0.2.6` e `v0.3+`
+- [ ] **`v0.2.6` (Harnesses Open-Source):** driver nativo e certificação E2E para **OpenCode** (`anomalyco/opencode` / `@opencode/cli`), além de Discovery Spike e integração para **DeepSeek Harness** (`deepseek-ai/deepseek-harness`) e **Gemini CLI** (`google-gemini/gemini-cli`).
+- [ ] **`v0.3.0`:** Extrator de intenção System-1 (`TaskIntentVector`) e classificador de colisões por pares Decision-1 (`INTENT_COLLISION`).
+- [ ] **`v0.3.1+`:** Integração CLI nativa de `BoundedCyclicReviewPolicy`, exportador de briefs `/swarm` do Antigravity (`--format swarm-brief`) e AST poliglota Tree-sitter.
 
 ---
 

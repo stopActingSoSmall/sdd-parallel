@@ -276,6 +276,15 @@ flowchart LR
 - **`sdd_prepare_track(wave, track)`**: Автоматически создает изолированное рабочее дерево и возвращает безопасные границы контекста.
 - **`sdd_verify_and_merge(wave)`**: Запускает верификацию и выполняет бесконфликтное барьерное слияние.
 
+### 4.3. Декларативный реестр харнесов (`HARNESS_REGISTRY`)
+Все Depth-0 CLI-раннеры описаны в `src/sdd_parallel/harnesses.py`:
+
+| Harness ID (`--harness`) | Провижининг хуков и защиты | Уровень верификации |
+| :--- | :--- | :--- |
+| `claude-code` (`claude`) | Автоподхват `.claude/settings.local.json` (`permissions`, `sandbox`, `hooks.PreToolUse` с `onFailure="block"`) | `CI-Certified` (`tests/test_claude_harness_e2e.py`, `2.1.81` + `latest`) |
+| `codex` (`codex`) | `.codex/hooks.json` (`hooks.PreToolUse` для `Bash`, `shell`, `exec_command`, `apply_patch`), `--json` `thread_id`, `workspace-write` на POSIX / `danger-full-access` на Windows | `CI-Certified` (`tests/test_codex_harness_e2e.py`, `0.174.0` + `latest`) |
+| `antigravity` (`agy`) | Портативный плагин (`sdd-parallel install-plugin`: `hooks.json` `"sdd-parallel-guard"`, `agy plugin validate --strict` без предупреждений) | `Contract-Verified` (`_validate_antigravity_contract`) |
+
 ---
 
 ## 5. Протокол расширения (Adding a New Framework)
