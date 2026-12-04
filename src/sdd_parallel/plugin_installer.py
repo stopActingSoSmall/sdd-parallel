@@ -50,9 +50,7 @@ def install_plugin(
             "SDD-agnostic multi-track parallel roadmap orchestrator with "
             "AST/CRG blast-radius locks and git worktree automation."
         ),
-        "package_root": pkg_root.as_posix(),
         "skills": ["skills/sdd-parallel/SKILL.md"],
-        "mcp_config": "mcp_config.json",
     }
 
     hooks_manifest: dict[str, Any] = {
@@ -62,8 +60,7 @@ def install_plugin(
                     "matcher": (
                         "write_to_file|replace_file_content|"
                         "multi_replace_file_content|write_file|edit_file|"
-                        "Write|Edit|MultiEdit|NotebookEdit|Bash|"
-                        "run_command|cmd|powershell"
+                        "notebook_edit|run_command|cmd|powershell"
                     ),
                     "hooks": [
                         {

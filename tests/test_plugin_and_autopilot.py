@@ -46,8 +46,7 @@ def test_install_plugin_creates_bundle(tmp_path: Path) -> None:
     for tool_name in [
         "write_file",
         "edit_file",
-        "NotebookEdit",
-        "Bash",
+        "notebook_edit",
         "run_command",
         "cmd",
         "powershell",

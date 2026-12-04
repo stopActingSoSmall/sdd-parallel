@@ -192,8 +192,11 @@ def _validate_antigravity_contract(tmp_dir: Path) -> list[str]:
         return ["Antigravity plugin.json root must be a JSON object"]
     if not plugin_data.get("name") or not plugin_data.get("version"):
         errors.append("Antigravity plugin.json missing required 'name' or 'version'")
-    if "hooks" in plugin_data:
-        errors.append("Antigravity plugin.json must not declare unknown 'hooks' field")
+    for unknown_field in ("hooks", "mcp_config", "package_root"):
+        if unknown_field in plugin_data:
+            errors.append(
+                f"Antigravity plugin.json must not declare unknown '{unknown_field}' field"
+            )
 
     hooks_data = json.loads(Path(manifest_paths["hooks_json"]).read_text(encoding="utf-8"))
     if not isinstance(hooks_data, dict):
@@ -216,7 +219,7 @@ def _validate_antigravity_contract(tmp_dir: Path) -> list[str]:
         "write_to_file",
         "write_file",
         "edit_file",
-        "Bash",
+        "notebook_edit",
         "run_command",
         "cmd",
         "powershell",
