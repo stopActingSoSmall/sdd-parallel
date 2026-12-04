@@ -63,6 +63,7 @@ def install_plugin(
                         {
                             "type": "command",
                             "command": hook_cmd,
+                            "onFailure": "block",
                         }
                     ],
                 }
