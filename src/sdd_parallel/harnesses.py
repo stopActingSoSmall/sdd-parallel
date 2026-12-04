@@ -9,7 +9,11 @@ from pathlib import Path
 from typing import Any, Literal
 
 from sdd_parallel.models import EffortTier
-from sdd_parallel.plugin_installer import configure_claude_settings, install_plugin
+from sdd_parallel.plugin_installer import (
+    _build_guard_hook_command,
+    configure_claude_settings,
+    install_plugin,
+)
 
 HookProtocol = Literal["antigravity", "claude-code", "codex", "plugin-ts", "none"]
 SupportTier = Literal["ci-certified", "contract-verified", "experimental"]
@@ -102,11 +106,79 @@ def _build_codex_argv(
         "exec",
         "--cd",
         worktree_path.as_posix(),
+        "--sandbox",
+        "danger-full-access",
+        "-c",
+        'approval_policy="never"',
         "--trust",
+        "--dangerously-bypass-hook-trust",
+        "--enable",
+        "hooks",
+        "--json",
         "--model",
         model,
         prompt,
     ]
+
+
+def _configure_codex_hooks(target_dir: Path) -> Path:
+    """Configure .codex/hooks.json with PreToolUse blast-radius guard, preserving user hooks."""
+    codex_dir = target_dir / ".codex"
+    codex_dir.mkdir(parents=True, exist_ok=True)
+    hooks_file = codex_dir / "hooks.json"
+    data: dict[str, Any] = {}
+    if hooks_file.is_file():
+        try:
+            loaded = json.loads(hooks_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+        except Exception:
+            data = {}
+
+    hooks_obj = data.get("hooks")
+    hooks_dict: dict[str, Any] = hooks_obj if isinstance(hooks_obj, dict) else {}
+    data["hooks"] = hooks_dict
+
+    existing_pre = hooks_dict.get("PreToolUse")
+    kept_pre: list[Any] = []
+    if isinstance(existing_pre, list):
+        for rule in existing_pre:
+            handlers = rule.get("hooks") if isinstance(rule, dict) else None
+            if not isinstance(handlers, list):
+                if "sdd_parallel.hooks.blast_radius_guard" not in json.dumps(rule):
+                    kept_pre.append(rule)
+                continue
+            remaining = [
+                h
+                for h in handlers
+                if "sdd_parallel.hooks.blast_radius_guard" not in json.dumps(h)
+            ]
+            if remaining:
+                kept_pre.append({**rule, "hooks": remaining})
+
+    kept_pre.append(
+        {
+            "matcher": "Bash|shell|apply_patch|exec_command|Write|Edit|MultiEdit",
+            "hooks": [
+                {
+                    "type": "command",
+                    "command": _build_guard_hook_command(),
+                }
+            ],
+        }
+    )
+    hooks_dict["PreToolUse"] = kept_pre
+
+    hooks_file.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    return hooks_file
+
+
+def _provision_codex_worktree(worktree_path: Path) -> tuple[str, ...]:
+    _configure_codex_hooks(worktree_path)
+    return (".codex/", ".codex/hooks.json")
 
 
 def _validate_antigravity_contract(tmp_dir: Path) -> list[str]:
@@ -217,6 +289,51 @@ def _validate_claude_contract(tmp_dir: Path) -> list[str]:
     return errors
 
 
+def _validate_codex_contract(tmp_dir: Path) -> list[str]:
+    """Verify Codex .codex/hooks.json PreToolUse guard contract (Gate T3)."""
+    errors: list[str] = []
+    wt_dir = tmp_dir / "codex-wt"
+    wt_dir.mkdir(parents=True, exist_ok=True)
+    excludes = _provision_codex_worktree(wt_dir)
+    if ".codex/hooks.json" not in excludes:
+        errors.append("Codex provision_worktree must exclude '.codex/hooks.json'")
+
+    hooks_path = wt_dir / ".codex" / "hooks.json"
+    if not hooks_path.is_file():
+        return [*errors, "Codex .codex/hooks.json was not created"]
+
+    data = json.loads(hooks_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        return [*errors, "Codex .codex/hooks.json root must be a JSON object"]
+
+    hooks = data.get("hooks")
+    pre_tool = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
+    if not isinstance(pre_tool, list):
+        errors.append("Codex .codex/hooks.json missing 'hooks.PreToolUse' list")
+        return errors
+
+    has_guard = False
+    for rule in pre_tool:
+        if not isinstance(rule, dict):
+            continue
+        matcher = str(rule.get("matcher", ""))
+        handlers = rule.get("hooks", [])
+        if not isinstance(handlers, list):
+            continue
+        for entry in handlers:
+            if (
+                isinstance(entry, dict)
+                and "sdd_parallel.hooks.blast_radius_guard" in str(entry.get("command", ""))
+            ):
+                for required_tool in ("Bash", "shell", "apply_patch"):
+                    if required_tool not in matcher:
+                        errors.append(f"Codex PreToolUse matcher missing '{required_tool}'")
+                has_guard = True
+    if not has_guard:
+        errors.append("Codex hooks.PreToolUse missing blast_radius_guard handler")
+    return errors
+
+
 HARNESS_REGISTRY: dict[str, HarnessSpec] = {
     "antigravity": HarnessSpec(
         harness_id="antigravity",
@@ -259,8 +376,11 @@ HARNESS_REGISTRY: dict[str, HarnessSpec] = {
             EffortTier.LOW: "codex-mini",
         },
         build_argv=_build_codex_argv,
+        provision_worktree=_provision_codex_worktree,
+        validate_contract=_validate_codex_contract,
         hook_protocol="codex",
-        support_tier="contract-verified",
+        support_tier="ci-certified",
+        ci_e2e_test="tests/test_codex_harness_e2e.py",
         tested_versions=("0.174.0",),
     ),
 }

@@ -1,0 +1,98 @@
+name: Harness Integration (Gate T2)
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  push:
+    tags:
+      - "v*.*.*"
+  pull_request:
+    paths:
+      - "src/sdd_parallel/harnesses.py"
+      - "src/sdd_parallel/hooks/**"
+      - "src/sdd_parallel/plugin_installer.py"
+      - "src/sdd_parallel/runner.py"
+      - "src/sdd_parallel/autopilot.py"
+      - "tests/test_*_harness_e2e.py"
+      - ".github/workflows/harness-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  claude-code:
+    name: Claude Code E2E (${{ matrix.version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["2.1.81", "latest"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install Python 3.12 and dependencies
+        run: |
+          uv python install 3.12
+          uv sync --frozen --python 3.12
+
+      - name: Configure Git identity
+        run: |
+          git config --global user.email "ci@sdd-parallel.local"
+          git config --global user.name "SDD-Parallel CI"
+
+      - name: Run Claude Code E2E against mock Anthropic API
+        env:
+          SDD_E2E_CLAUDE: "1"
+          SDD_E2E_CLAUDE_BIN: "npx --yes @anthropic-ai/claude-code@${{ matrix.version }}"
+        run: uv run pytest -v -s tests/test_claude_harness_e2e.py
+
+  codex:
+    name: OpenAI Codex E2E (${{ matrix.version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["0.174.0", "latest"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install Python 3.12 and dependencies
+        run: |
+          uv python install 3.12
+          uv sync --frozen --python 3.12
+
+      - name: Configure Git identity
+        run: |
+          git config --global user.email "ci@sdd-parallel.local"
+          git config --global user.name "SDD-Parallel CI"
+
+      - name: Run Codex E2E against mock Responses API
+        env:
+          SDD_E2E_CODEX: "1"
+          SDD_E2E_CODEX_BIN: "npx --yes @openai/codex@${{ matrix.version }}"
+        run: uv run pytest -v -s tests/test_codex_harness_e2e.py

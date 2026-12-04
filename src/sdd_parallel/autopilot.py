@@ -30,7 +30,13 @@ def extract_session_id_from_stdout(stdout: str) -> str | None:
         try:
             data = json.loads(cand)
             if isinstance(data, dict):
-                for key in ("session_id", "sessionId", "conversation_id", "conversationId"):
+                for key in (
+                    "session_id",
+                    "sessionId",
+                    "conversation_id",
+                    "conversationId",
+                    "thread_id",
+                ):
                     val = data.get(key)
                     if val:
                         return str(val)

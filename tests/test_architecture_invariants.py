@@ -646,9 +646,17 @@ def check_harness_registry_completeness(
 
     # 2. Gate T3 contract validation + ci-certified E2E invariants
     workflow_file = repo_root / ".github" / "workflows" / "harness-integration.yml"
-    workflow_text = (
-        workflow_file.read_text(encoding="utf-8") if workflow_file.is_file() else None
+    assert workflow_file.is_file(), (
+        "Missing CI Gate T2 workflow at .github/workflows/harness-integration.yml"
     )
+    from ruamel.yaml import YAML
+
+    yaml_parser = YAML(typ="safe")
+    workflow_data = yaml_parser.load(workflow_file.read_text(encoding="utf-8"))
+    assert isinstance(workflow_data, dict), "harness-integration.yml root must be a YAML mapping"
+    workflow_jobs = workflow_data.get("jobs")
+    assert isinstance(workflow_jobs, dict), "harness-integration.yml must define 'jobs'"
+
     for harness_id, spec in target_registry.items():
         if spec.validate_contract is not None:
             contract_dir = tmp_dir / harness_id
@@ -664,11 +672,14 @@ def check_harness_registry_completeness(
             assert e2e_path.is_file(), (
                 f"ci-certified harness '{harness_id}' missing E2E test file: {spec.ci_e2e_test}"
             )
-            if workflow_text is not None:
-                assert harness_id in workflow_text or e2e_path.name in workflow_text, (
-                    f"ci-certified harness '{harness_id}' not wired into "
-                    ".github/workflows/harness-integration.yml"
-                )
+            assert harness_id in workflow_jobs, (
+                f"ci-certified harness '{harness_id}' missing job in "
+                ".github/workflows/harness-integration.yml"
+            )
+            job_dump = str(workflow_jobs[harness_id])
+            assert e2e_path.name in job_dump, (
+                f"Job '{harness_id}' in harness-integration.yml does not invoke {e2e_path.name}"
+            )
 
     # 3. Private L2 harness touchpoint matrix (if present on disk)
     matrix_file = (

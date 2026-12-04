@@ -132,6 +132,7 @@ def _run_harness_subprocess(
         proc = subprocess.Popen(
             argv_list,
             cwd=cwd,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -142,6 +143,7 @@ def _run_harness_subprocess(
         proc = subprocess.Popen(
             argv_list,
             cwd=cwd,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
