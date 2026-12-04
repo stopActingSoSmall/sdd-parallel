@@ -4,12 +4,13 @@
 
 <p align="center">
   <a href="https://github.com/stopActingSoSmall/sdd-parallel/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/stopActingSoSmall/sdd-parallel/ci.yml?branch=master&style=flat-square&label=CI" alt="CI"></a>
+  <a href="https://github.com/stopActingSoSmall/sdd-parallel/actions/workflows/harness-integration.yml"><img src="https://img.shields.io/github/actions/workflow/status/stopActingSoSmall/sdd-parallel/harness-integration.yml?branch=master&style=flat-square&label=Harness%20E2E" alt="Harness E2E"></a>
   <a href="https://pypi.org/project/sdd-parallel/"><img src="https://img.shields.io/pypi/v/sdd-parallel?style=flat-square&color=0EA5E9" alt="PyPI"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square" alt="Python 3.11+"></a>
   <a href="../../../LICENSE"><img src="https://img.shields.io/badge/license-MIT-F59E0B?style=flat-square" alt="MIT"></a>
   <a href="#-попробуйте-за-5-секунд-без-api-ключей-аннотированный-разбор"><img src="https://img.shields.io/badge/demo-offline%20%3C5s-10B981?style=flat-square" alt="Demo <5s"></a>
   <br>
-  <a href="#-совместимость-с-любым-стеком-zero-lock-in"><img src="https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity%20%7C%20Cursor%20%7C%20OpenCode%20%7C%20Kimi-7C3AED?style=flat-square" alt="Claude Code, Codex, Antigravity, Cursor, OpenCode, Kimi"></a>
+  <a href="#-совместимость-с-любым-стеком-zero-lock-in"><img src="https://img.shields.io/badge/harnesses-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity%20%7C%20%2B%20Worktree%2FMCP-7C3AED?style=flat-square" alt="Claude Code, Codex, Antigravity и Worktree/MCP"></a>
   <a href="#-структура-вашего-sdd-проекта-до-и-после"><img src="https://img.shields.io/badge/SDD%20kits-Spec%20Kit%20%7C%20BMAD%20%7C%20GSD%20%7C%20OpenSpec%20%7C%20Beads-0EA5E9?style=flat-square" alt="Spec Kit, BMAD, GSD, OpenSpec, Beads"></a>
 </p>
 
@@ -143,7 +144,7 @@ sdd-parallel merge --wave 1        #    Gates и 3-way merge в main
 **Откат и обзор:** `abort-wave --wave 1` · `rollback-wave --wave 1 --save-backup` (LIFO + backup) · `inspect --open` (`assets/inspector.html`).
 
 - **Режим А (Интерактивный):** `plan` → `inspect --open` → копируйте `prepare` / `merge` из **CLI Action Bridge** для `.worktrees/track-{a,b}`.
-- **Режим Б (Автопилот):** `sdd-parallel autopilot --wave 1 --harness {antigravity,claude-code,codex} --execute --policy {single-shot,cyclic} [--max-review-rounds N] [--routing-file FILE]`.
+- **Режим Б (Автопилот):** `sdd-parallel autopilot --wave 1 --harness {antigravity,claude-code,codex} --execute [--policy {single-shot,cyclic-review}] [--max-iterations N] [--routing-file FILE]`.
 
 👉 **[`docs/USER_GUIDE.md`](../../USER_GUIDE.md#3-interactive-wave-inspector--orchestration-modes-mode-a-vs-mode-b)** (Inspector и режимы, EN) · **[Day-1 Runbook](../../USER_GUIDE.md#4-day-1-troubleshooting--recovery-runbook)**.
 
@@ -203,14 +204,14 @@ my-project/
 | OpenSpec | `/openspec-apply normalize-telemetry` |
 | Beads | `bd update bd-102 --status in-progress` |
 
-> 📦 **Spec Kit Extension (`extension.yml`):** `specify extension add --from https://github.com/stopActingSoSmall/sdd-parallel/archive/refs/tags/v0.2.2.zip` (или `specify extension add sdd-parallel`) даёт `/specify plan-waves`, `/specify prepare-wave --wave 1`, `/specify merge-wave --wave 1`.
+> 📦 **Spec Kit Extension (`extension.yml`):** `specify extension add --from https://github.com/stopActingSoSmall/sdd-parallel/archive/refs/tags/v0.2.5.zip` (или `specify extension add sdd-parallel`) даёт `/specify plan-waves`, `/specify prepare-wave --wave 1`, `/specify merge-wave --wave 1`.
 
-| Харнесс | Подключение |
-| :--- | :--- |
-| **Claude Code** (`claude`) | `claude` в `.worktrees/track-a` (`blockWritesOutsideWorkingDirectories` + `PreToolUse` + `chmod a-w`) или `autopilot --wave 1 --harness claude-code`. |
-| **Codex CLI** (`codex`) | `codex --cd .worktrees/track-b`; `chmod a-w` защищает контракты, `verify-wave` аудирует diff. Автопилот: `--harness codex`. |
-| **Google Antigravity** (`agy`) | `prepare --wave 1 --antigravity-layout` → `~/.gemini/antigravity/worktrees/<Project>/track-a`; `install-plugin` ставит hook. |
-| **Cursor, Windsurf, OpenCode, Kimi, Aider, Cline, Trae** | Из коробки: `.worktrees/track-{a,b,c}`, `chmod a-w`, `ACTIVE_TRACK.md`, `claim-track` для внешних worktree, `verify-wave`. |
+| Харнесс | Уровень верификации | Подключение |
+| :--- | :---: | :--- |
+| **Claude Code** (`claude`) | `CI-Certified (v2.1.81+)` | Автоподхват `.claude/settings.local.json` (`blockWritesOutsideWorkingDirectories` + `PreToolUse` + `chmod a-w`) или `autopilot --wave 1 --harness claude-code --execute`. |
+| **OpenAI Codex CLI** (`codex`) | `CI-Certified (v0.174.0+)` | Автопровижининг `.codex/hooks.json` (`PreToolUse` для `Bash`/`shell`/`exec_command`/`apply_patch`), `--json` `thread_id`, `workspace-write` на POSIX (`danger-full-access` на Windows) + `verify-wave`. |
+| **Google Antigravity** (`agy`) | `Contract-Verified (v1.5.24)` | `prepare --wave 1 --antigravity-layout` → `~/.gemini/antigravity/worktrees/<Project>/track-a`; `install-plugin` генерирует `hooks.json` без предупреждений (`agy plugin validate --strict`). |
+| **Cursor, Windsurf, OpenCode, Aider, Cline, Trae** | `Zero-Config Worktree / MCP` | `.worktrees/track-{a,b,c}`, `chmod a-w`, `ACTIVE_TRACK.md`, `claim-track` для внешних worktree, `verify-wave` и stdio MCP. |
 
 👉 Рецепты (`local` `.worktrees/` vs `--antigravity-layout`, `claim-track`, MCP) — **[Раздел 1 `docs/USER_GUIDE.md` (EN)](../../USER_GUIDE.md#1-harness-connection-recipes-local-slots-vs-antigravity-layout)**.
 
@@ -276,14 +277,14 @@ flowchart TD
 | `sdd-parallel claim-track --wave K` | `--track <id> --worktree <path> [--headless]` — Привязка к внешнему worktree. |
 | `sdd-parallel run-guide --wave K` | `[--antigravity-layout]` — Команда запуска для слота. |
 | `sdd-parallel verify-wave --wave K` | `[--defer-ast-violations]` — Аудит слотов по `.parallel-lock.json`, `merge-base` diff, пре-мердж `ast_diff_gate` и scope-эскалациям. |
-| `sdd-parallel merge --wave K` | `[--skip-gates] [--strict-gates] [--partial-merge\|--no-partial-merge] [--cleanup]` — Гейты, AST/статус 3-way merge, частичный коммит по умолчанию с бисекцией виновника (или атомарный откат с `--no-partial-merge`). |
+| `sdd-parallel merge --wave K` | `[--skip-gates] [--strict-gates] [--partial-merge\|--no-partial-merge] [--cleanup]` — Гейты, AST/статус 3-way merge, частичный коммит по умолчанию с `Culprit Isolation` (или атомарный откат с `--no-partial-merge`). |
 | `sdd-parallel abort-wave --wave K` | Сброс fixed slots к `HEAD` (или удаление веток в `--dynamic-worktrees`). |
 | `sdd-parallel rollback-wave --wave K` | `[--to-commit COMMIT] [--save-backup\|--no-backup]` — LIFO-откат + backup + статусы. |
 | `sdd-parallel merge-status` | `--base B --ours O --theirs T --out OUT` — 3-way merge `sprint-status.yaml`. |
 | `sdd-parallel check-lock` | `--file PATH [--tool TOOL]` — Проверка записи по lock-манифесту. |
 | `sdd-parallel install-plugin` | `[--target-dir DIR]` — Плагин Antigravity. |
 | `sdd-parallel init-custom` | `[--specs-dir DIR] [--format {markdown,yaml}] [--test-cmd CMD] [--non-interactive]` — Генерация `.parallel/custom-kit.yaml`. |
-| `sdd-parallel autopilot --wave K` | `[--harness {antigravity,claude-code,codex}] [--antigravity-layout] [--execute] [--policy {single-shot,cyclic}] [--max-review-rounds N]` — Автозапуск. |
+| `sdd-parallel autopilot --wave K` | `[--harness {antigravity,claude-code,codex}] [--antigravity-layout] [--execute] [--policy {single-shot,cyclic-review}] [--max-iterations N]` — Автозапуск. |
 | `sdd-parallel bench` | `[--since REV] [--until REV] [--demo] [--format {text,json}] [--output-file FILE]` — Бэктест по модели `TaskNode`. |
 | `sdd-parallel inspect` | `[--plan PATH] [--output PATH] [--open]` — HTML Wave Inspector. |
 
@@ -291,26 +292,25 @@ flowchart TD
 
 ---
 
-## 🚢 Матрица релиза: Готово (v0.2.2) vs Роадмап (v0.3+)
+## 🚢 Матрица релиза: Готово (v0.2.5) vs Роадмап
 
-### ✅ Реализовано в `v0.1.0 – v0.2.2`
+### ✅ Реализовано в `v0.1.0 – v0.2.5`
 - [x] Планировщик BSP (Kahn) + AST-сканер + сайдкар `code-review-graph v2.3.9` + Spine Bucket Locks (Класс C) и `NAMESPACE_COLLISION` (Класс D).
 - [x] Добарьерный `ast_diff_gate.py`: виртуальные циклы импортов Тарьяна (Класс G), дрейф сигнатур/дефолтов (Классы A/B), дубликаты хелперов по AST-шинглам (Класс F), коллизии lock-файлов (Класс H).
-- [x] `Partial Barrier Merge` (по умолчанию в CLI `merge`, `--no-partial-merge` для атомарного отката), упорядочение по центральности OCC, детерминированная бисекция виновника, `.parallel/barrier-feedback-<story_id>.json` NACK-инжекция и перепланирование хвоста волн (`reschedule_remaining_waves`).
-- [x] Python AST-aware 3-way `ADDITIVE_REGISTRY` мерджер (`registry_merger.py`, fail-closed откат) + внутрифайловая AST-изоляция функций (`are_functions_isolated`) и роутерные декораторы с подсказками получателя.
+- [x] `Partial Barrier Merge` (по умолчанию в CLI `merge`, `--no-partial-merge` для атомарного отката), упорядочение по центральности OCC, детерминированная `Culprit Isolation`, `.parallel/barrier-feedback-<story_id>.json` NACK-инжекция и перепланирование хвоста волн (`reschedule_remaining_waves`).
+- [x] Python AST-aware 3-way `ADDITIVE_REGISTRY` мерджер (`registry_merger.py`, fail-closed откат) + fail-closed внутрифайловая AST-изоляция функций (`are_functions_isolated`) и роутерные декораторы с подсказками получателя.
 - [x] Слоты (`track-a/b/c`), in-place сброс, `info/exclude`, `.venv`/`node_modules` через NTFS Junctions (Windows, no admin) / POSIX symlinks.
-- [x] 3-уровневый Scope Guard (`PreToolUse` + Terminal Guard + `chmod a-w`), symbol linker, `.tmp/scope-escalation.json`.
+- [x] 3-уровневый Scope Guard (`PreToolUse` + Terminal Guard для `Bash`/`shell`/`exec_command`/`apply_patch`/`notebook_edit` + `chmod a-w`), symbol linker, `.tmp/scope-escalation.json`.
 - [x] Монотонный 3-way мерджер статусов (YAML, Markdown, `STATE.md`, JSONL) + LIFO-откат.
-- [x] 5 SDD-адаптеров (Spec Kit + `extension.yml`, BMAD + `mattpocock/skills` + `bmad-loop`, GSD, OpenSpec, Beads).
-- [x] Офлайн `demo --kit all`, `bench` 8-классовый бэктест (A–H, 0 FN), HTML Wave Inspector (`inspect --open`), `--scaffold-only`.
-- [x] Автопилот (`agy`, Claude Code, Codex) с `--routing-file`, `TaskStructuralSignals`, `--policy cyclic` (`ADR-0009`).
-- [x] Clean-clone CI (Ubuntu/macOS/Windows, Python 3.11–3.13) и PyPI Trusted Publishing.
+- [x] 6 SDD-адаптеров (Spec Kit + `extension.yml`, BMAD v7/`stories.yaml`/`bmad-loop`, GSD, OpenSpec, Beads, Custom `init-custom`) и строгая защита `AmbiguousMultiKitError` при нескольких китах.
+- [x] Офлайн `demo --kit all`, `bench` 8-классовый бэктест (A–H, 0 FN), HTML Wave Inspector (`inspect --open`), `--scaffold-only` и двуязычный `docs/DESIGN_QA.md`.
+- [x] Декларативный `HARNESS_REGISTRY` (`harnesses.py`) + 3-уровневая пирамида верификации (`CI-Certified` Claude Code и Codex E2E против mock API + `Contract-Verified` Antigravity strict plugin), `--routing-file`, `TaskStructuralSignals` и `stdin=DEVNULL`.
+- [x] Clean-clone CI (Ubuntu/macOS/Windows, Python 3.11–3.13), `harness-integration.yml` E2E-гейт и PyPI Trusted Publishing.
 
-### 🚧 Запланировано в `v0.3+`
-- [ ] Строгое автоопределение кита (без молчаливого отката, TTY)
-- [ ] System-1 Intent Extractor (`TaskIntentVector`) и Decision-1 Pairwise Collision Classifier
-- [ ] Tree-sitter AST и автоиндексация CRG (TS/JS, Go, Rust)
-- [ ] Адаптивный `--max-tracks auto` и экспортер брифов Antigravity `/swarm` (`--format swarm-brief`)
+### 🚧 Запланировано в `v0.2.6` и `v0.3+`
+- [ ] **`v0.2.6` (Open-Source харнесы):** нативный драйвер и E2E-сертификация для **OpenCode** (`anomalyco/opencode` / `@opencode/cli`), а также Discovery Spike и интеграция **DeepSeek Harness** (`deepseek-ai/deepseek-harness`) и **Gemini CLI** (`google-gemini/gemini-cli`).
+- [ ] **`v0.3.0`:** System-1 Intent Extractor (`TaskIntentVector`) и Decision-1 Pairwise Collision Classifier (`INTENT_COLLISION`).
+- [ ] **`v0.3.1+`:** нативный CLI reviewer для `BoundedCyclicReviewPolicy`, экспортер брифов Antigravity `/swarm` (`--format swarm-brief`) и полиглотный Tree-sitter AST.
 
 ---
 

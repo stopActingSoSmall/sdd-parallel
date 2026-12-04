@@ -31,7 +31,7 @@ By default, `sdd-parallel prepare --wave K` provisions reusable fixed slots insi
 
 > **Legacy Dynamic Directories:** Pass `--dynamic-worktrees` to `prepare`, `verify-wave`, `merge`, `abort-wave`, or `rollback-wave` only if your workflow requires per-task ephemeral directories instead of fixed reusable slots.
 
-### 1.2. Claude Code (`claude`)
+### 1.2. Claude Code (`claude`) — `CI-Certified (v2.1.81+)`
 
 1. Plan and provision Wave 1:
    ```bash
@@ -43,15 +43,15 @@ By default, `sdd-parallel prepare --wave K` provisions reusable fixed slots insi
    ```bash
    cd .worktrees/track-a && claude
    ```
-   Paste or run the native task command shown in `ACTIVE_TRACK.md` (for example `/speckit.implement T002` or `/bmad-build 1-2`). Out-of-scope edits are stopped by `permissions.blockWritesOutsideWorkingDirectories: true`, the `PreToolUse` + Terminal Guard hook, and OS `chmod a-w` locks.
-3. **Autopilot mode:** spawn all Wave 1 tracks with model effort routing and cyclic review:
+   Paste or run the native task command shown in `ACTIVE_TRACK.md` (for example `/speckit.implement T002` or `/bmad-build 1-2`). Claude Code auto-discovers `.claude/settings.local.json` (`permissions.blockWritesOutsideWorkingDirectories: true`, `sandbox.autoAllowBashIfSandboxed: true`, and `hooks.PreToolUse` with `"onFailure": "block"`), paired with OS `chmod a-w` locks.
+3. **Autopilot mode:** spawn all Wave 1 tracks with model effort routing:
    ```bash
-   sdd-parallel autopilot --wave 1 --harness claude-code --execute --policy cyclic --max-review-rounds 2
+   sdd-parallel autopilot --wave 1 --harness claude-code --execute
    ```
 
-### 1.3. OpenAI Codex CLI (`codex`)
+### 1.3. OpenAI Codex CLI (`codex`) — `CI-Certified (v0.174.0+)`
 
-1. Provision slots and launch Codex targeting each slot directory:
+1. Provision slots (`prepare --wave 1` automatically generates `.codex/hooks.json` with `PreToolUse` enforcement for `Bash`, `shell`, `exec_command`, and `apply_patch`, hidden via `.git/info/exclude`) and launch Codex targeting each slot directory:
    ```bash
    sdd-parallel prepare --wave 1
    codex --cd .worktrees/track-a
@@ -63,14 +63,14 @@ By default, `sdd-parallel prepare --wave K` provisions reusable fixed slots insi
    sdd-parallel verify-wave --wave 1
    sdd-parallel merge --wave 1
    ```
-4. **Autopilot mode:**
+4. **Autopilot mode** (passes `--enable hooks --json` for `thread_id` tracking, `--trust --dangerously-bypass-hook-trust`, and `--sandbox workspace-write` on POSIX / `danger-full-access` on Windows):
    ```bash
    sdd-parallel autopilot --wave 1 --harness codex --execute
    ```
 
-### 1.4. Google Antigravity (`agy`)
+### 1.4. Google Antigravity (`agy`) — `Contract-Verified (v1.5.24)`
 
-1. Install the portable Antigravity plugin (includes the `PreToolUse` scope-guard hook):
+1. Install the portable Antigravity plugin (emits `plugin.json` and native `hooks.json` passing `agy plugin validate --strict` with 0 warnings):
    ```bash
    sdd-parallel install-plugin
    ```
@@ -82,7 +82,7 @@ By default, `sdd-parallel prepare --wave K` provisions reusable fixed slots insi
    `ACTIVE_TRACK.md` is placed directly at the root of `~/.gemini/antigravity/worktrees/<Project>/track-a`.
 3. **Depth-0 Headless Wave Runner (`agy` CLI / SDK):**
    ```bash
-   sdd-parallel autopilot --wave 1 --harness antigravity --antigravity-layout --execute --policy cyclic
+   sdd-parallel autopilot --wave 1 --harness antigravity --antigravity-layout --execute
    ```
 
 ### 1.5. Cursor, Windsurf, OpenCode, Kimi CLI, Aider & External Worktrees (`claim-track`)
@@ -101,8 +101,8 @@ Any worktree-capable CLI or IDE (**Cursor**, **Windsurf**, **OpenCode**, **Kimi 
 Install `sdd-parallel` directly as a first-class Spec Kit extension:
 
 ```bash
-# Direct Zero-Wait installation (v0.2.2):
-specify extension add --from https://github.com/stopActingSoSmall/sdd-parallel/archive/refs/tags/v0.2.2.zip
+# Direct Zero-Wait installation (v0.2.5):
+specify extension add --from https://github.com/stopActingSoSmall/sdd-parallel/archive/refs/tags/v0.2.5.zip
 
 # Or via Community Catalog:
 specify extension add sdd-parallel
@@ -450,7 +450,7 @@ Best when you want human-in-the-loop review before spawning agents and between w
 5. Click **Copy** in the barrier footer to run `sdd-parallel verify-wave --wave 1` and `sdd-parallel merge --wave 1`.
 6. Repeat from `sdd-parallel plan` for Wave 2 (the fixed slots reset cleanly in place).
 
-### 3.4. Mode B: Multi-Window & Headless Cyclic Autopilot (`--policy cyclic`)
+### 3.4. Mode B: Multi-Window & Headless Autopilot (`--policy single-shot` / `cyclic-review`)
 
 Best for autonomous batch execution across fixed slots:
 
@@ -458,15 +458,14 @@ Best for autonomous batch execution across fixed slots:
 sdd-parallel autopilot --wave 1 \
   --harness claude-code \
   --execute \
-  --policy cyclic \
-  --max-review-rounds 2 \
+  --policy single-shot \
   --routing-file routing.json
 ```
 
 - **Harnesses:** `--harness {antigravity,claude-code,codex}` (add `--antigravity-layout` for Antigravity slot paths). Omit `--execute` for a dry-run preview of generated per-track launch commands.
 - **Policies (`--policy`):**
-  - `single-shot` — launches each track once and leaves barrier verification to `verify-wave` / `merge`.
-  - `cyclic` (`BoundedCyclicReviewPolicy`) — drives an automated `implement -> verify -> review -> fix` loop bounded by `--max-review-rounds N`.
+  - `single-shot` (default) — launches each track once and leaves barrier verification to `verify-wave` / `merge`.
+  - `cyclic-review` (`BoundedCyclicReviewPolicy`) — iterative `implement -> verify -> review -> fix` loop bounded by `--max-iterations N` (requires programmatic `reviewer_fn`; CLI `--execute --policy cyclic-review` fails closed until CLI reviewer wiring lands in `v0.3.1`).
 - **Cognitive Model Routing (`--routing-file`):** accepts JSON/YAML overrides per track or per task (`model`, `model_effort` in `low`/`medium`/`high`, `execution_mode`), while preserving AST structural signals (`TaskStructuralSignals`) in `.parallel/run-manifest.json`. See [Section 3.4 of the Integration Spec](dossier/03_INTEGRATION_AND_ECOSYSTEM_SPEC.md#34-cognitive-routing-override-contract---routing-file).
 
 ---

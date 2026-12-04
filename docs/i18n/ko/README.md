@@ -4,12 +4,13 @@
 
 <p align="center">
   <a href="https://github.com/stopActingSoSmall/sdd-parallel/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/stopActingSoSmall/sdd-parallel/ci.yml?branch=master&style=flat-square&label=CI" alt="CI"></a>
+  <a href="https://github.com/stopActingSoSmall/sdd-parallel/actions/workflows/harness-integration.yml"><img src="https://img.shields.io/github/actions/workflow/status/stopActingSoSmall/sdd-parallel/harness-integration.yml?branch=master&style=flat-square&label=Harness%20E2E" alt="Harness E2E"></a>
   <a href="https://pypi.org/project/sdd-parallel/"><img src="https://img.shields.io/pypi/v/sdd-parallel?style=flat-square&color=0EA5E9" alt="PyPI version"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square" alt="Python 3.11+"></a>
   <a href="../../../LICENSE"><img src="https://img.shields.io/badge/license-MIT-F59E0B?style=flat-square" alt="License: MIT"></a>
   <a href="#-5초-만에-체험하기-api-키-불필요-주석이-포함된-안내"><img src="https://img.shields.io/badge/demo-offline%20%3C5s-10B981?style=flat-square" alt="5초 미만 오프라인 데모"></a>
   <br>
-  <a href="#-기존-개발-스택에-즉시-통합-종속성-없음"><img src="https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity%20%7C%20Cursor%20%7C%20OpenCode%20%7C%20Kimi-7C3AED?style=flat-square" alt="Claude Code, Codex, Antigravity, Cursor, OpenCode, Kimi와 연동 가능"></a>
+  <a href="#-기존-개발-스택에-즉시-통합-종속성-없음"><img src="https://img.shields.io/badge/harnesses-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity%20%7C%20%2B%20Worktree%2FMCP-7C3AED?style=flat-square" alt="Claude Code, Codex, Antigravity, Worktree/MCP 지원"></a>
   <a href="#-실제-sdd-프로젝트-디렉토리-구조-도입-전후-비교"><img src="https://img.shields.io/badge/SDD%20kits-Spec%20Kit%20%7C%20BMAD%20%7C%20GSD%20%7C%20OpenSpec%20%7C%20Beads-0EA5E9?style=flat-square" alt="지원 SDD 키트: Spec Kit, BMAD, GSD, OpenSpec, Beads"></a>
 </p>
 
@@ -143,7 +144,7 @@ sdd-parallel merge --wave 1        #    품질 게이트 및 main 3-way 병합
 **실행 취소 및 검사:** `abort-wave --wave 1` · `rollback-wave --wave 1 --save-backup` (LIFO + 안전 브랜치) · `inspect --open` (`assets/inspector.html`).
 
 - **Mode A — 대화형 지원:** `plan` → `inspect --open` → **CLI Action Bridge**로 `prepare` / `merge` 복사 후 `.worktrees/track-{a,b}` 감독.
-- **Mode B — 순환 오토파일럿:** `sdd-parallel autopilot --wave 1 --harness {antigravity,claude-code,codex} --execute --policy {single-shot,cyclic} [--max-review-rounds N] [--routing-file FILE]`.
+- **Mode B — 오토파일럿:** `sdd-parallel autopilot --wave 1 --harness {antigravity,claude-code,codex} --execute [--policy {single-shot,cyclic-review}] [--max-iterations N] [--routing-file FILE]`.
 
 👉 **[`docs/USER_GUIDE.md`](../../USER_GUIDE.md#3-interactive-wave-inspector--orchestration-modes-mode-a-vs-mode-b)** (Wave Inspector 및 모드) · **[Day-1 복구 런북](../../USER_GUIDE.md#4-day-1-troubleshooting--recovery-runbook)** 참조.
 
@@ -203,14 +204,14 @@ my-project/
 | OpenSpec | `/openspec-apply normalize-telemetry` |
 | Beads | `bd update bd-102 --status in-progress` |
 
-> 📦 **Spec Kit 확장 (`extension.yml`):** `specify extension add --from https://github.com/stopActingSoSmall/sdd-parallel/archive/refs/tags/v0.2.2.zip` (또는 `specify extension add sdd-parallel`)로 `/specify plan-waves`, `/specify prepare-wave --wave 1`, `/specify merge-wave --wave 1`을 추가합니다.
+> 📦 **Spec Kit 확장 (`extension.yml`):** `specify extension add --from https://github.com/stopActingSoSmall/sdd-parallel/archive/refs/tags/v0.2.5.zip` (또는 `specify extension add sdd-parallel`)로 `/specify plan-waves`, `/specify prepare-wave --wave 1`, `/specify merge-wave --wave 1`을 추가합니다.
 
-| 하네스 | 연동 방식 |
-| :--- | :--- |
-| **Claude Code** (`claude`) | `.worktrees/track-a`에서 `claude` 실행(`blockWritesOutsideWorkingDirectories` + `PreToolUse` + `chmod a-w`) 또는 `autopilot --wave 1 --harness claude-code`. |
-| **Codex CLI** (`codex`) | `codex --cd .worktrees/track-b`; `chmod a-w`로 계약 보호, `verify-wave`로 diff 감사. 오토파일럿: `--harness codex`. |
-| **Google Antigravity** (`agy`) | `prepare --wave 1 --antigravity-layout`은 슬롯을 `~/.gemini/antigravity/worktrees/<Project>/track-a`에 배치; `install-plugin`으로 스코프 가드 훅 설치. |
-| **Cursor, Windsurf, OpenCode, Kimi, Aider, Cline, Trae** | 무설정 `.worktrees/track-{a,b,c}`, `chmod a-w`, `ACTIVE_TRACK.md`, 외부 worktree용 `claim-track`, `verify-wave`. |
+| 하네스 | 검증 등급 | 연동 방식 |
+| :--- | :---: | :--- |
+| **Claude Code** (`claude`) | `CI-Certified (v2.1.81+)` | `.claude/settings.local.json` 자동 인식(`blockWritesOutsideWorkingDirectories` + `PreToolUse` + `chmod a-w`) 또는 `autopilot --wave 1 --harness claude-code --execute`. |
+| **OpenAI Codex CLI** (`codex`) | `CI-Certified (v0.174.0+)` | `.codex/hooks.json` 자동 프로비저닝(`Bash`/`shell`/`exec_command`/`apply_patch`용 `PreToolUse`), `--json` `thread_id`, POSIX `workspace-write`(Windows `danger-full-access`) + `verify-wave`. |
+| **Google Antigravity** (`agy`) | `Contract-Verified (v1.5.24)` | `prepare --wave 1 --antigravity-layout`으로 슬롯을 `~/.gemini/antigravity/worktrees/<Project>/track-a`에 배치; `install-plugin`이 경고 없는 `hooks.json` 생성(`agy plugin validate --strict`). |
+| **Cursor, Windsurf, OpenCode, Aider, Cline, Trae** | `Zero-Config Worktree / MCP` | 무설정 `.worktrees/track-{a,b,c}`, `chmod a-w`, `ACTIVE_TRACK.md`, 외부 worktree용 `claim-track`, `verify-wave`, stdio MCP 지원. |
 
 👉 상세 레시피(`local` `.worktrees/` vs `--antigravity-layout`, `claim-track`, MCP)는 **[`docs/USER_GUIDE.md` 섹션 1](../../USER_GUIDE.md#1-harness-connection-recipes-local-slots-vs-antigravity-layout)** 참조.
 
@@ -276,14 +277,14 @@ flowchart TD
 | `sdd-parallel claim-track --wave K` | `--track <id> --worktree <path> [--headless]` — 기존 worktree에 잠금 연결. |
 | `sdd-parallel run-guide --wave K` | `[--antigravity-layout]` — 슬롯별 네이티브 실행 명령어 출력. |
 | `sdd-parallel verify-wave --wave K` | `[--defer-ast-violations]` — `.parallel-lock.json`, `merge-base` diff, 병합 전 `ast_diff_gate` 및 스코프 에스컬레이션 기준으로 슬롯 감사. |
-| `sdd-parallel merge --wave K` | `[--skip-gates] [--strict-gates] [--partial-merge\|--no-partial-merge] [--cleanup]` — 게이트 검증, AST/상태 3-way 병합, 원인 이분 탐색을 동반한 기본 부분 커밋(또는 `--no-partial-merge` 시 원자적 롤백). |
+| `sdd-parallel merge --wave K` | `[--skip-gates] [--strict-gates] [--partial-merge\|--no-partial-merge] [--cleanup]` — 게이트 검증, AST/상태 3-way 병합, `Culprit Isolation`을 동반한 기본 부분 커밋(또는 `--no-partial-merge` 시 원자적 롤백). |
 | `sdd-parallel abort-wave --wave K` | 고정 슬롯을 제자리에서 `HEAD`로 리셋(또는 `--dynamic-worktrees`에서 브랜치 삭제). |
 | `sdd-parallel rollback-wave --wave K` | `[--to-commit COMMIT] [--save-backup\|--no-backup]` — LIFO 되돌리기 + 안전 브랜치 + 상태 복원. |
 | `sdd-parallel merge-status` | `--base B --ours O --theirs T --out OUT` — `sprint-status.yaml` 3-way 병합. |
 | `sdd-parallel check-lock` | `--file PATH [--tool TOOL]` — 활성 잠금 매니페스트 대비 쓰기 검증. |
 | `sdd-parallel install-plugin` | `[--target-dir DIR]` — 이식형 Antigravity 플러그인 설치. |
 | `sdd-parallel init-custom` | `[--specs-dir DIR] [--format {markdown,yaml}] [--test-cmd CMD] [--non-interactive]` — `.parallel/custom-kit.yaml` 초기화. |
-| `sdd-parallel autopilot --wave K` | `[--harness {antigravity,claude-code,codex}] [--antigravity-layout] [--execute] [--policy {single-shot,cyclic}] [--max-review-rounds N]` — 트랙 자동 실행. |
+| `sdd-parallel autopilot --wave K` | `[--harness {antigravity,claude-code,codex}] [--antigravity-layout] [--execute] [--policy {single-shot,cyclic-review}] [--max-iterations N]` — 트랙 자동 실행. |
 | `sdd-parallel bench` | `[--since REV] [--until REV] [--demo] [--format {text,json}] [--output-file FILE]` — 정적 모델 대비 머지 폭탄 백테스트. |
 | `sdd-parallel inspect` | `[--plan PATH] [--output PATH] [--open]` — HTML Wave Inspector 열기. |
 
@@ -291,25 +292,25 @@ flowchart TD
 
 ---
 
-## 🚢 릴리스 매트릭스: 완료 항목 (v0.2.2) vs 로드맵 (v0.3+)
+## 🚢 릴리스 매트릭스: 완료 항목 (v0.2.5) vs 로드맵
 
-### ✅ `v0.1.0 – v0.2.2` 구현 완료 항목
+### ✅ `v0.1.0 – v0.2.5` 구현 완료 항목
 - [x] BSP 웨이브 스케줄러(Kahn 비순환성) + AST 핫스팟 스캐너 + `code-review-graph v2.3.9` 사이드카 + Spine 버킷 락(클래스 C) 및 `NAMESPACE_COLLISION`(클래스 D).
 - [x] 병합 전 `ast_diff_gate.py`: 가상 Tarjan 임포트 순환(클래스 G), 시그니처/기본값 드리프트(클래스 A/B), AST 슁글 중복 헬퍼(클래스 F), 락파일 충돌(클래스 H).
-- [x] Partial Barrier Merge(CLI `merge` 기본값, 원자적 롤백을 위한 `--no-partial-merge`), OCC 중심성 순서 지정, 결정론적 원인 이분 탐색, `.parallel/barrier-feedback-<story_id>.json` NACK 주입 및 DAG 테일 재스케줄링(`reschedule_remaining_waves`).
-- [x] Python AST 기반 3-way `ADDITIVE_REGISTRY` 병합기(`registry_merger.py`, fail-closed 폴백) + 파일 내 AST 함수 격리 검사(`are_functions_isolated`) 및 수신자 힌트 기반 라우터 데코레이터.
+- [x] Partial Barrier Merge(CLI `merge` 기본값, 원자적 롤백을 위한 `--no-partial-merge`), OCC 중심성 순서 지정, 결정론적 `Culprit Isolation`, `.parallel/barrier-feedback-<story_id>.json` NACK 주입 및 DAG 테일 재스케줄링(`reschedule_remaining_waves`).
+- [x] Python AST 기반 3-way `ADDITIVE_REGISTRY` 병합기(`registry_merger.py`, fail-closed 폴백) + fail-closed 파일 내 AST 함수 격리 검사(`are_functions_isolated`) 및 수신자 힌트 기반 라우터 데코레이터.
 - [x] 제자리 재설정, `info/exclude` 마스킹, `.venv`/`node_modules` NTFS Junctions (Windows, no admin) / POSIX symlinks를 지원하는 고정 슬롯(`track-a/b/c`).
-- [x] 3계층 스코프 가드(`PreToolUse` + 터미널 가드 + `chmod a-w`), 심볼 링커, `.tmp/scope-escalation.json`.
+- [x] 3계층 스코프 가드(`PreToolUse` + `Bash`/`shell`/`exec_command`/`apply_patch`/`notebook_edit` 터미널 가드 + `chmod a-w`), 심볼 링커, `.tmp/scope-escalation.json`.
 - [x] 단조 3-way 상태 병합기(YAML, Markdown, `STATE.md`, JSONL) + LIFO 트랜잭션 롤백.
-- [x] 5개 SDD 어댑터(Spec Kit + `extension.yml`, BMAD + `mattpocock/skills` + `bmad-loop`, GSD, OpenSpec, Beads).
-- [x] 오프라인 `demo --kit all`, `bench` 백테스트, HTML Wave Inspector(`inspect --open`), `--scaffold-only`.
-- [x] `--routing-file`, `TaskStructuralSignals`, `--policy cyclic`을 지원하는 멀티 윈도우 및 Depth-0 오토파일럿(`agy`, Claude Code, Codex) (`ADR-0009`).
-- [x] 클린 클론 CI(Ubuntu/macOS/Windows, Python 3.11–3.13) 및 PyPI Trusted Publishing.
+- [x] 6개 SDD 어댑터(Spec Kit + `extension.yml`, BMAD v7/`stories.yaml`/`bmad-loop`, GSD, OpenSpec, Beads, Custom `init-custom`) 및 엄격한 `AmbiguousMultiKitError` 멀티 키트 가드.
+- [x] 오프라인 `demo --kit all`, `bench` 8-클래스 백테스트, HTML Wave Inspector(`inspect --open`), `--scaffold-only`, 영/러 `docs/DESIGN_QA.md`.
+- [x] 선언형 `HARNESS_REGISTRY`(`harnesses.py`) + 3계층 하네스 검증 피라미드(mock API 대상 `CI-Certified` Claude Code 및 Codex E2E + `Contract-Verified` Antigravity 엄격 플러그인), `--routing-file`, `TaskStructuralSignals`, `stdin=DEVNULL`.
+- [x] 클린 클론 CI(Ubuntu/macOS/Windows, Python 3.11–3.13), `harness-integration.yml` E2E 게이트 및 PyPI Trusted Publishing.
 
-### 🚧 `v0.3+` 로드맵 예정 항목
-- [ ] 엄격한 키트 자동 감지 (무음 폴백 제로, TTY 모호성 해소)
-- [ ] 네이티브 다중 언어 Tree-sitter AST 및 자동 CRG 인덱싱 (TS/JS, Go, Rust)
-- [ ] 선택적 System-1 사전 추출기 (`--extractor none|gliner|clairic`) 및 적응형 `--max-tracks auto`
+### 🚧 `v0.2.6` 및 `v0.3+` 로드맵 예정 항목
+- [ ] **`v0.2.6` (오픈소스 하네스 확장):** **OpenCode**(`anomalyco/opencode` / `@opencode/cli`) 네이티브 드라이버 및 E2E 인증, **DeepSeek Harness**(`deepseek-ai/deepseek-harness`) 및 **Gemini CLI**(`google-gemini/gemini-cli`) Discovery Spike 및 통합.
+- [ ] **`v0.3.0`:** System-1 의도 추출기(`TaskIntentVector`) 및 Decision-1 쌍별 충돌 분류기(`INTENT_COLLISION`).
+- [ ] **`v0.3.1+`:** `BoundedCyclicReviewPolicy` 네이티브 CLI 리뷰어 연결, Antigravity `/swarm` 브리프 익스포터(`--format swarm-brief`), 다중 언어 Tree-sitter AST.
 
 ---
 
