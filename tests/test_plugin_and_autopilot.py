@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -46,8 +47,7 @@ def test_install_plugin_creates_bundle(tmp_path: Path) -> None:
     for tool_name in [
         "write_file",
         "edit_file",
-        "NotebookEdit",
-        "Bash",
+        "notebook_edit",
         "run_command",
         "cmd",
         "powershell",
@@ -255,7 +255,15 @@ def test_autopilot_launcher_routes_models_across_harnesses(tmp_path: Path) -> No
         "exec",
         "--cd",
         cx_specs[0]["worktree"],
+        "--sandbox",
+        "danger-full-access" if os.name == "nt" else "workspace-write",
+        "-c",
+        'approval_policy="never"',
         "--trust",
+        "--dangerously-bypass-hook-trust",
+        "--enable",
+        "hooks",
+        "--json",
         "--model",
         "o3-high",
         cx_specs[0]["prompt"],
@@ -325,9 +333,14 @@ def test_extract_session_id_from_stdout() -> None:
     assert extract_session_id_from_stdout('{"sessionId": "sess-789"}') == "sess-789"
     assert extract_session_id_from_stdout('{"conversationId": "conv-999"}') == "conv-999"
 
-    # 2. JSONL stream with session ID in final object
+    # 2. JSONL stream with session ID in final object or Codex thread.started
     jsonl = '{"event": "start"}\n{"status": "running"}\n{"conversation_id": "conv-final"}'
     assert extract_session_id_from_stdout(jsonl) == "conv-final"
+    codex_jsonl = (
+        '{"type":"thread.started","thread_id":"01a240f6-f193-7d50-a6ea-5be8c2aad8c8"}\n'
+        '{"type":"turn.started"}'
+    )
+    assert extract_session_id_from_stdout(codex_jsonl) == "01a240f6-f193-7d50-a6ea-5be8c2aad8c8"
 
     # 3. Non-JSON output or empty
     assert extract_session_id_from_stdout("") is None
@@ -376,10 +389,37 @@ def test_harnesses_registry_launch_and_provision(tmp_path: Path) -> None:
 
     wt_dir = tmp_path / "wt-slot"
     wt_dir.mkdir()
+    codex_dir = wt_dir / ".codex"
+    codex_dir.mkdir()
+    (codex_dir / "hooks.json").write_text(
+        json.dumps(
+            {
+                "hooks": {
+                    "PreToolUse": [
+                        {
+                            "matcher": "Bash",
+                            "hooks": [{"type": "command", "command": "echo user-hook"}],
+                        }
+                    ]
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     excludes = provision_worktree_harnesses(wt_dir)
     assert ".claude/" in excludes
     assert ".claude/settings.local.json" in excludes
     assert (wt_dir / ".claude" / "settings.local.json").is_file()
+    assert ".codex/" in excludes
+    assert ".codex/hooks.json" in excludes
+    codex_hooks = json.loads((codex_dir / "hooks.json").read_text(encoding="utf-8"))
+    pre_rules = codex_hooks["hooks"]["PreToolUse"]
+    assert any(
+        "echo user-hook" in json.dumps(rule) for rule in pre_rules
+    ), "Custom user hook in .codex/hooks.json must be preserved"
+    assert any(
+        "sdd_parallel.hooks.blast_radius_guard" in json.dumps(rule) for rule in pre_rules
+    )
 
     for harness_id, spec in HARNESS_REGISTRY.items():
         if spec.validate_contract is not None:

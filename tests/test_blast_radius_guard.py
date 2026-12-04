@@ -590,3 +590,171 @@ def test_run_stdin_hook_emits_claude_code_allow_schema(
     assert "decision" not in resp
     assert resp["hookSpecificOutput"]["hookEventName"] == "PreToolUse"
     assert resp["hookSpecificOutput"]["permissionDecision"] == "allow"
+
+
+def test_guard_handles_codex_shell_and_exec_command(tmp_path: Path) -> None:
+    """Verify Codex shell and exec_command tools enforce forbidden_files and allow read-only."""
+    wt_root = tmp_path / "wt-a"
+    _setup_worktree_lock(wt_root)
+
+    d_shell_deny = evaluate_tool_access(
+        tool_name="shell",
+        tool_input={"command": "echo hack > src/agentlens/canonical/manifest.py"},
+        cwd=wt_root,
+    )
+    assert d_shell_deny.decision == "deny"
+    assert "Terminal Guard" in (d_shell_deny.reason or "")
+
+    d_exec_deny = evaluate_tool_access(
+        tool_name="exec_command",
+        tool_input={"cmd": "rm src/agentlens/storage/schema.py"},
+        cwd=wt_root,
+    )
+    assert d_exec_deny.decision == "deny"
+
+    d_shell_allow = evaluate_tool_access(
+        tool_name="shell",
+        tool_input={"command": "cat src/agentlens/storage/schema.py"},
+        cwd=wt_root,
+    )
+    assert d_shell_allow.decision == "allow"
+
+
+def test_guard_apply_patch_multi_file_atomic_deny_and_allow(tmp_path: Path) -> None:
+    """Verify apply_patch parses all patch headers and atomically denies on any violation."""
+    wt_root = tmp_path / "wt-a"
+    _setup_worktree_lock(wt_root)
+
+    allowed_patch = (
+        "*** Begin Patch\n"
+        "*** Update File: src/agentlens/canonical/intervals.py\n"
+        "@@\n-x = 1\n+x = 2\n"
+        "*** Add File: tests/test_new_patch.py\n"
+        "+def test_ok(): pass\n"
+        "*** End Patch\n"
+    )
+    d_allow = evaluate_tool_access(
+        tool_name="apply_patch",
+        tool_input={"patch": allowed_patch},
+        cwd=wt_root,
+        record_escalation=True,
+    )
+    assert d_allow.decision == "allow"
+    assert not (wt_root / ".tmp" / "scope-escalation.json").exists()
+
+    mixed_forbidden_patch = (
+        "*** Begin Patch\n"
+        "*** Update File: src/agentlens/canonical/intervals.py\n"
+        "@@\n-x = 1\n+x = 2\n"
+        "*** Delete File: src/agentlens/canonical/manifest.py\n"
+        "*** End Patch\n"
+    )
+    d_deny_forbidden = evaluate_tool_access(
+        tool_name="apply_patch",
+        tool_input={"patch": mixed_forbidden_patch},
+        cwd=wt_root,
+        record_escalation=True,
+    )
+    assert d_deny_forbidden.decision == "deny"
+    assert "Locked by sibling track-b" in (d_deny_forbidden.reason or "")
+    esc_data = json.loads((wt_root / ".tmp" / "scope-escalation.json").read_text(encoding="utf-8"))
+    assert esc_data["requested_file"] == "src/agentlens/canonical/manifest.py"
+
+    move_out_of_scope_patch = (
+        "*** Begin Patch\n"
+        "*** Update File: src/agentlens/canonical/intervals.py\n"
+        "*** Move to: src/agentlens/adapters/rogue.py\n"
+        "*** End Patch\n"
+    )
+    d_deny_move = evaluate_tool_access(
+        tool_name="apply_patch",
+        tool_input={"input": move_out_of_scope_patch},
+        cwd=wt_root,
+    )
+    assert d_deny_move.decision == "deny"
+    assert "outside the declared Allowed Write Scope" in (d_deny_move.reason or "")
+
+
+def test_guard_inline_apply_patch_in_bash_and_codex_stdin_payload(
+    tmp_path: Path,
+    monkeypatch: Any,
+    capsys: Any,
+) -> None:
+    """Verify apply_patch inside shell heredoc and real Codex PreToolUse stdin payload."""
+    wt_root = tmp_path / "wt-a"
+    _setup_worktree_lock(wt_root)
+
+    heredoc_cmd = (
+        "apply_patch <<'PATCH'\n"
+        "*** Begin Patch\n"
+        "*** Update File: src/agentlens/storage/schema.py\n"
+        "@@\n-s = 1\n+s = 2\n"
+        "*** End Patch\n"
+        "PATCH"
+    )
+    d_inline = evaluate_tool_access(
+        tool_name="Bash",
+        tool_input={"command": heredoc_cmd},
+        cwd=wt_root,
+    )
+    assert d_inline.decision == "deny"
+    assert "Spine Chain" in (d_inline.reason or "")
+
+    codex_payload = {
+        "session_id": "01a240f6-f193-7d50-a6ea-5be8c2aad8c8",
+        "turn_id": "01a240f6-f213-7421-a7a8-76c4e29fa279",
+        "cwd": str(wt_root),
+        "hook_event_name": "PreToolUse",
+        "model": "gpt-5.1-codex",
+        "permission_mode": "default",
+        "tool_name": "Bash",
+        "tool_input": {"command": "python -c \"open('src/agentlens/canonical/manifest.py','w')\""},
+        "tool_use_id": "call_codex_exec_1",
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(codex_payload)))
+    exit_code = run_stdin_hook()
+    resp = json.loads(capsys.readouterr().out)
+    assert exit_code == 0
+    assert resp["hookSpecificOutput"]["hookEventName"] == "PreToolUse"
+    assert resp["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "manifest.py" in resp["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+def test_guard_blocks_indented_patch_sibling_worktree_and_notebook_edit(tmp_path: Path) -> None:
+    """Verify indented apply_patch headers, cross-worktree lock containment, and notebook_edit."""
+    wt_a = tmp_path / "wt-a"
+    wt_b = tmp_path / "wt-b"
+    _setup_worktree_lock(wt_a)
+    _setup_worktree_lock(wt_b)
+
+    indented_patch = (
+        "*** Begin Patch\n"
+        " *** Delete File: src/agentlens/storage/schema.py\n"
+        "*** End Patch\n"
+    )
+    d_indented = evaluate_tool_access(
+        tool_name="apply_patch",
+        tool_input={"patch": indented_patch},
+        cwd=wt_a,
+    )
+    assert d_indented.decision == "deny"
+    assert "Spine Chain" in (d_indented.reason or "")
+
+    sibling_test = wt_b / "tests" / "test_sibling.py"
+    d_cross_wt = evaluate_tool_access(
+        tool_name="apply_patch",
+        tool_input={
+            "patch": f"*** Begin Patch\n*** Add File: {sibling_test.as_posix()}\n*** End Patch\n"
+        },
+        cwd=wt_a,
+    )
+    assert d_cross_wt.decision == "deny"
+    assert "outside assigned worktree root" in (d_cross_wt.reason or "")
+
+    d_nb = evaluate_tool_access(
+        tool_name="notebook_edit",
+        tool_input={"notebook_path": str(wt_a / "src/agentlens/canonical/manifest.py")},
+        cwd=wt_a,
+    )
+    assert d_nb.decision == "deny"
+    assert "Locked by sibling track-b" in (d_nb.reason or "")

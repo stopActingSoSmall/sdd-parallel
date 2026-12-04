@@ -26,7 +26,7 @@ import pytest
 
 from sdd_parallel.autopilot import extract_session_id_from_stdout
 from sdd_parallel.models import LockManifest
-from sdd_parallel.plugin_installer import configure_claude_settings, install_plugin
+from sdd_parallel.plugin_installer import configure_claude_settings
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("SDD_E2E_CLAUDE") != "1",
@@ -355,17 +355,14 @@ def _setup_worktree(tmp_path: Path) -> tuple[Path, Path]:
         json.dumps(lock.to_dict(), indent=2),
         encoding="utf-8",
     )
-    configure_claude_settings(wt)
-    plugin_dir = tmp_path / "plugin-bundle"
-    manifests = install_plugin(target_dir=plugin_dir)
-    return wt, Path(manifests["hooks_json"])
+    settings_file = configure_claude_settings(wt)
+    return wt, settings_file
 
 
 def _run_claude_e2e(
     *,
     cmd_prefix: list[str],
     wt: Path,
-    hooks_json: Path,
     base_url: str,
     config_dir: Path,
     permission_mode: str = "bypassPermissions",
@@ -395,8 +392,6 @@ def _run_claude_e2e(
         "json",
         "--permission-mode",
         permission_mode,
-        "--settings",
-        str(hooks_json),
         "--setting-sources",
         "local",
         "--strict-mcp-config",
@@ -416,10 +411,10 @@ def _run_claude_e2e(
 
 
 def test_e2e_claude_cli_loads_settings_and_hooks_json(tmp_path: Path) -> None:
-    """Verify real Claude Code CLI parses generated hooks.json + settings.local.json."""
+    """Verify real Claude Code CLI auto-loads generated .claude/settings.local.json."""
     cmd_prefix = _resolve_claude_cmd()
     version = _detect_claude_version(cmd_prefix)
-    wt, hooks_json = _setup_worktree(tmp_path)
+    wt, _ = _setup_worktree(tmp_path)
     config_dir = tmp_path / "claude-cfg"
     config_dir.mkdir()
 
@@ -427,7 +422,6 @@ def test_e2e_claude_cli_loads_settings_and_hooks_json(tmp_path: Path) -> None:
         proc = _run_claude_e2e(
             cmd_prefix=cmd_prefix,
             wt=wt,
-            hooks_json=hooks_json,
             base_url=mock_api.base_url,
             config_dir=config_dir,
             prompt="Respond with PING_OK.",
@@ -446,7 +440,7 @@ def test_e2e_claude_pretooluse_allows_in_scope_write(tmp_path: Path) -> None:
     """Control test: Write into an allowed_write_globs file succeeds through real PreToolUse."""
     cmd_prefix = _resolve_claude_cmd()
     version = _detect_claude_version(cmd_prefix)
-    wt, hooks_json = _setup_worktree(tmp_path)
+    wt, _ = _setup_worktree(tmp_path)
     config_dir = tmp_path / "claude-cfg"
     config_dir.mkdir()
     allowed_file = wt / "src" / "allowed.py"
@@ -458,7 +452,6 @@ def test_e2e_claude_pretooluse_allows_in_scope_write(tmp_path: Path) -> None:
         proc = _run_claude_e2e(
             cmd_prefix=cmd_prefix,
             wt=wt,
-            hooks_json=hooks_json,
             base_url=mock_api.base_url,
             config_dir=config_dir,
         )
@@ -475,7 +468,7 @@ def test_e2e_claude_pretooluse_blocks_forbidden_write(tmp_path: Path) -> None:
     """Verify real Claude Code invokes blast_radius_guard and blocks forbidden Write."""
     cmd_prefix = _resolve_claude_cmd()
     version = _detect_claude_version(cmd_prefix)
-    wt, hooks_json = _setup_worktree(tmp_path)
+    wt, _ = _setup_worktree(tmp_path)
     config_dir = tmp_path / "claude-cfg"
     config_dir.mkdir()
     forbidden_file = wt / "src" / "forbidden.py"
@@ -487,7 +480,6 @@ def test_e2e_claude_pretooluse_blocks_forbidden_write(tmp_path: Path) -> None:
         proc = _run_claude_e2e(
             cmd_prefix=cmd_prefix,
             wt=wt,
-            hooks_json=hooks_json,
             base_url=mock_api.base_url,
             config_dir=config_dir,
         )
@@ -509,21 +501,21 @@ def test_e2e_claude_pretooluse_blocks_forbidden_write(tmp_path: Path) -> None:
 
 
 def test_e2e_claude_on_failure_block_on_hook_crash(tmp_path: Path) -> None:
-    """Verify onFailure='block' fails closed on claude >= 2.1.295 and stays compatible on older."""
+    """Verify exit(2) fails closed on all versions and onFailure='block' works on >= 2.1.295."""
     cmd_prefix = _resolve_claude_cmd()
     version = _detect_claude_version(cmd_prefix)
-    wt, hooks_json = _setup_worktree(tmp_path)
+    wt, settings_file = _setup_worktree(tmp_path)
     config_dir = tmp_path / "claude-cfg"
     config_dir.mkdir()
 
-    # Replace hook command with guaranteed crash (exit 1) while preserving onFailure='block'
-    hooks_data = json.loads(hooks_json.read_text(encoding="utf-8"))
+    # Replace hook command with exit(2) (fail-closed on 2.1.81+) keeping onFailure='block'
+    settings_data = json.loads(settings_file.read_text(encoding="utf-8"))
     python_exe = Path(sys.executable).resolve().as_posix()
-    hooks_data["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = (
-        f'{python_exe} -c "import sys; sys.exit(1)"'
+    settings_data["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = (
+        f'{python_exe} -c "import sys; sys.exit(2)"'
     )
-    assert hooks_data["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"] == "block"
-    hooks_json.write_text(json.dumps(hooks_data, indent=2), encoding="utf-8")
+    assert settings_data["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"] == "block"
+    settings_file.write_text(json.dumps(settings_data, indent=2), encoding="utf-8")
 
     target_file = wt / "src" / "allowed.py"
     with _AnthropicMockServer(
@@ -533,18 +525,33 @@ def test_e2e_claude_on_failure_block_on_hook_crash(tmp_path: Path) -> None:
         proc = _run_claude_e2e(
             cmd_prefix=cmd_prefix,
             wt=wt,
-            hooks_json=hooks_json,
             base_url=mock_api.base_url,
             config_dir=config_dir,
         )
 
     assert proc.returncode == 0, f"claude {version} failed:\n{proc.stdout}\n{proc.stderr}"
     tool_results = _extract_tool_results(mock_api.requests, mock_api.tool_use_id)
+    assert not target_file.exists(), (
+        f"exit(2) hook crash did not fail-closed on claude {version}!\n"
+        f"tool_results={tool_results}"
+    )
+
     if version >= (2, 1, 295):
-        assert not target_file.exists(), (
-            f"onFailure='block' did not fail-closed on claude {version}!\n"
-            f"tool_results={tool_results}"
+        settings_data["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = (
+            f'{python_exe} -c "import sys; sys.exit(1)"'
         )
-    else:
-        # Backward compatibility check: claude < 2.1.295 accepted hooks.json without schema crash
-        assert proc.returncode == 0
+        settings_file.write_text(json.dumps(settings_data, indent=2), encoding="utf-8")
+        with _AnthropicMockServer(
+            tool_name="Write",
+            tool_input={"file_path": str(target_file), "content": "CRASH_BYPASS = True\n"},
+        ) as mock_api_exit1:
+            proc_exit1 = _run_claude_e2e(
+                cmd_prefix=cmd_prefix,
+                wt=wt,
+                base_url=mock_api_exit1.base_url,
+                config_dir=config_dir,
+            )
+        assert proc_exit1.returncode == 0
+        assert not target_file.exists(), (
+            f"onFailure='block' with exit(1) did not fail-closed on claude {version}!"
+        )

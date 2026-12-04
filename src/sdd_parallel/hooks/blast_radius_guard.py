@@ -25,6 +25,7 @@ _WRITE_TOOLS = frozenset(
         "Edit",
         "MultiEdit",
         "NotebookEdit",
+        "notebook_edit",
     }
 )
 
@@ -32,6 +33,10 @@ _EXEC_TOOLS = frozenset(
     {
         "Bash",
         "bash",
+        "shell",
+        "Shell",
+        "exec_command",
+        "local_shell",
         "run_command",
         "execute_command",
         "cmd",
@@ -39,6 +44,22 @@ _EXEC_TOOLS = frozenset(
         "terminal",
         "Terminal",
     }
+)
+
+_PATCH_TOOLS = frozenset({"apply_patch", "ApplyPatch"})
+
+_PATCH_INPUT_KEYS = (
+    "patch",
+    "input",
+    "patch_text",
+    "content",
+    "diff",
+    "command",
+)
+
+_APPLY_PATCH_HEADER_RE = re.compile(
+    r"^\s*\*\*\*\s+(?:Update File|Add File|Delete File|Move to):\s*(.+?)\s*$",
+    re.MULTILINE,
 )
 
 _TARGET_PATH_KEYS = (
@@ -207,12 +228,107 @@ def _matches_any_glob(rel_posix: str, globs: list[str]) -> bool:
     return False
 
 
+def _extract_apply_patch_paths(patch_text: str) -> list[str]:
+    """Extract unique target file paths from apply_patch header directives."""
+    seen: list[str] = []
+    for raw_path in _APPLY_PATCH_HEADER_RE.findall(patch_text):
+        cleaned = raw_path.strip().strip("'\"")
+        if cleaned and cleaned not in seen:
+            seen.append(cleaned)
+    return seen
+
+
+def _evaluate_target_file_access(
+    raw_target: str,
+    base_dir: Path,
+    record_escalation: bool = False,
+) -> HookDecision:
+    """Evaluate blast-radius access for a single file path."""
+    target_path = Path(raw_target)
+    if not target_path.is_absolute():
+        target_path = (base_dir / target_path).resolve()
+    else:
+        target_path = target_path.resolve()
+
+    found = find_lock_manifest(base_dir) or find_lock_manifest(target_path)
+    if found is None:
+        return HookDecision(decision="allow")
+
+    worktree_root, lock = found
+    try:
+        rel_posix = target_path.relative_to(worktree_root).as_posix()
+    except ValueError:
+        return HookDecision(
+            decision="deny",
+            reason=(
+                f"BLAST RADIUS VIOLATION: Target '{target_path.as_posix()}' is outside "
+                f"assigned worktree root '{worktree_root.as_posix()}' "
+                f"(Wave {lock.wave_id}, Track {lock.track_id})."
+            ),
+        )
+
+    # 1. Explicit forbidden check
+    if rel_posix in lock.forbidden_files:
+        lock_reason = lock.forbidden_files[rel_posix]
+        deny_reason = (
+            f"BLAST RADIUS VIOLATION: File '{rel_posix}' cannot be modified by "
+            f"Wave {lock.wave_id} / {lock.track_id} (stories {lock.stories}). "
+            f"Reason: {lock_reason}."
+        )
+        if record_escalation:
+            sid = lock.stories[0] if lock.stories else ""
+            record_scope_escalation(
+                target_dir=worktree_root,
+                story_id=sid,
+                requested_file=rel_posix,
+                reason=deny_reason,
+            )
+        return HookDecision(decision="deny", reason=deny_reason)
+
+    # 2. Allowed glob check
+    if lock.allowed_write_globs and not _matches_any_glob(rel_posix, lock.allowed_write_globs):
+        deny_reason = (
+            f"BLAST RADIUS VIOLATION: File '{rel_posix}' is outside the declared "
+            f"Allowed Write Scope of Wave {lock.wave_id} / {lock.track_id}. "
+            "Update .parallel-lock.json only after verifying zero collision with siblings."
+        )
+        if record_escalation:
+            sid = lock.stories[0] if lock.stories else ""
+            record_scope_escalation(
+                target_dir=worktree_root,
+                story_id=sid,
+                requested_file=rel_posix,
+                reason=deny_reason,
+            )
+        return HookDecision(decision="deny", reason=deny_reason)
+
+    if rel_posix in lock.additive_shared_files:
+        return HookDecision(
+            decision="allow",
+            reason=(
+                f"ADDITIVE REGISTRY MODE: '{rel_posix}' is shared across tracks in Wave "
+                f"{lock.wave_id}. Restrict edits to append-only registrations or declared "
+                "isolated function scope."
+            ),
+        )
+
+    return HookDecision(decision="allow")
+
+
 def _evaluate_command_access(
     cmd_str: str,
     base_dir: Path,
     record_escalation: bool = False,
 ) -> HookDecision:
     """Evaluate whether a shell command attempts to modify protected or out-of-scope files."""
+    patch_paths = _extract_apply_patch_paths(cmd_str)
+    for patch_path in patch_paths:
+        decision = _evaluate_target_file_access(
+            patch_path, base_dir, record_escalation=record_escalation
+        )
+        if decision.decision == "deny":
+            return decision
+
     found = find_lock_manifest(base_dir)
     if found is None:
         return HookDecision(decision="allow")
@@ -338,6 +454,29 @@ def evaluate_tool_access(
             return HookDecision(decision="allow")
         return _evaluate_command_access(cmd_str, base_dir, record_escalation=record_escalation)
 
+    if tool_name in _PATCH_TOOLS:
+        patch_text: str | None = None
+        for key in _PATCH_INPUT_KEYS:
+            val = tool_input.get(key)
+            if isinstance(val, str) and val.strip():
+                patch_text = val
+                break
+        if not patch_text:
+            return HookDecision(decision="allow")
+        patch_paths = _extract_apply_patch_paths(patch_text)
+        if not patch_paths:
+            return HookDecision(decision="allow")
+        allow_reason: str | None = None
+        for patch_path in patch_paths:
+            decision = _evaluate_target_file_access(
+                patch_path, base_dir, record_escalation=record_escalation
+            )
+            if decision.decision == "deny":
+                return decision
+            if decision.reason and allow_reason is None:
+                allow_reason = decision.reason
+        return HookDecision(decision="allow", reason=allow_reason)
+
     if tool_name not in _WRITE_TOOLS:
         return HookDecision(decision="allow")
 
@@ -351,75 +490,9 @@ def evaluate_tool_access(
     if not raw_target:
         return HookDecision(decision="allow")
 
-    target_path = Path(raw_target)
-    if not target_path.is_absolute():
-        target_path = (base_dir / target_path).resolve()
-    else:
-        target_path = target_path.resolve()
-
-    found = find_lock_manifest(target_path) or find_lock_manifest(base_dir)
-    if found is None:
-        return HookDecision(decision="allow")
-
-    worktree_root, lock = found
-    try:
-        rel_posix = target_path.relative_to(worktree_root).as_posix()
-    except ValueError:
-        return HookDecision(
-            decision="deny",
-            reason=(
-                f"BLAST RADIUS VIOLATION: Target '{target_path.as_posix()}' is outside "
-                f"assigned worktree root '{worktree_root.as_posix()}' "
-                f"(Wave {lock.wave_id}, Track {lock.track_id})."
-            ),
-        )
-
-    # 1. Explicit forbidden check
-    if rel_posix in lock.forbidden_files:
-        lock_reason = lock.forbidden_files[rel_posix]
-        deny_reason = (
-            f"BLAST RADIUS VIOLATION: File '{rel_posix}' cannot be modified by "
-            f"Wave {lock.wave_id} / {lock.track_id} (stories {lock.stories}). "
-            f"Reason: {lock_reason}."
-        )
-        if record_escalation:
-            sid = lock.stories[0] if lock.stories else ""
-            record_scope_escalation(
-                target_dir=worktree_root,
-                story_id=sid,
-                requested_file=rel_posix,
-                reason=deny_reason,
-            )
-        return HookDecision(decision="deny", reason=deny_reason)
-
-    # 2. Allowed glob check
-    if lock.allowed_write_globs and not _matches_any_glob(rel_posix, lock.allowed_write_globs):
-        deny_reason = (
-            f"BLAST RADIUS VIOLATION: File '{rel_posix}' is outside the declared "
-            f"Allowed Write Scope of Wave {lock.wave_id} / {lock.track_id}. "
-            "Update .parallel-lock.json only after verifying zero collision with siblings."
-        )
-        if record_escalation:
-            sid = lock.stories[0] if lock.stories else ""
-            record_scope_escalation(
-                target_dir=worktree_root,
-                story_id=sid,
-                requested_file=rel_posix,
-                reason=deny_reason,
-            )
-        return HookDecision(decision="deny", reason=deny_reason)
-
-    if rel_posix in lock.additive_shared_files:
-        return HookDecision(
-            decision="allow",
-            reason=(
-                f"ADDITIVE REGISTRY MODE: '{rel_posix}' is shared across tracks in Wave "
-                f"{lock.wave_id}. Restrict edits to append-only registrations or declared "
-                "isolated function scope."
-            ),
-        )
-
-    return HookDecision(decision="allow")
+    return _evaluate_target_file_access(
+        raw_target, base_dir, record_escalation=record_escalation
+    )
 
 
 def run_stdin_hook() -> int:
