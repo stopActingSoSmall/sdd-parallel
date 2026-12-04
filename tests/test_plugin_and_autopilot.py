@@ -34,6 +34,8 @@ def test_install_plugin_creates_bundle(tmp_path: Path) -> None:
         assert tool_name in matcher, f"Tool '{tool_name}' missing from PreToolUse matcher"
     hook_command = pre_tool["hooks"][0]["command"]
     assert "sdd_parallel.hooks.blast_radius_guard" in hook_command
+    assert pre_tool["hooks"][0]["onFailure"] == "block"
+    assert "../" not in hook_command
     assert not (hook_command.startswith('"') and hook_command.endswith('"'))
     assert "\\" not in hook_command.split()[0]
 

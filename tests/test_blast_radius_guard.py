@@ -532,3 +532,61 @@ def test_run_stdin_hook_records_scope_escalation_on_deny(
     esc_data = json.loads(esc_file.read_text(encoding="utf-8"))
     assert esc_data["story_id"] == "11-2"
     assert esc_data["requested_file"] == "src/agentlens/canonical/manifest.py"
+
+
+def test_run_stdin_hook_ignores_unknown_permission_mode_bubble(
+    tmp_path: Path,
+    monkeypatch: Any,
+    capsys: Any,
+) -> None:
+    """Verify unknown permission_mode ('bubble') does not bypass deny."""
+    wt_root = tmp_path / "wt-a"
+    _setup_worktree_lock(wt_root)
+    forbidden_target = wt_root / "src/agentlens/canonical/manifest.py"
+
+    base_payload: dict[str, Any] = {
+        "tool_name": "Write",
+        "tool_input": {"file_path": str(forbidden_target)},
+        "cwd": str(wt_root),
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(base_payload)))
+    base_exit = run_stdin_hook()
+    base_resp = json.loads(capsys.readouterr().out)
+
+    bubble_payload = {**base_payload, "permission_mode": "bubble"}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(bubble_payload)))
+    bubble_exit = run_stdin_hook()
+    bubble_resp = json.loads(capsys.readouterr().out)
+
+    assert base_exit == 0
+    assert bubble_exit == 0
+    assert "decision" not in bubble_resp
+    assert bubble_resp["hookSpecificOutput"]["hookEventName"] == "PreToolUse"
+    assert bubble_resp["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert bubble_resp == base_resp
+
+
+def test_run_stdin_hook_emits_claude_code_allow_schema(
+    tmp_path: Path,
+    monkeypatch: Any,
+    capsys: Any,
+) -> None:
+    """Verify run_stdin_hook emits Claude Code hookSpecificOutput allow for in-scope Write."""
+    wt_root = tmp_path / "wt-a"
+    _setup_worktree_lock(wt_root)
+    allowed_target = wt_root / "src/agentlens/canonical/intervals.py"
+
+    payload: dict[str, Any] = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Write",
+        "tool_input": {"file_path": str(allowed_target)},
+        "cwd": str(wt_root),
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    exit_code = run_stdin_hook()
+    resp = json.loads(capsys.readouterr().out)
+
+    assert exit_code == 0
+    assert "decision" not in resp
+    assert resp["hookSpecificOutput"]["hookEventName"] == "PreToolUse"
+    assert resp["hookSpecificOutput"]["permissionDecision"] == "allow"

@@ -115,6 +115,26 @@ class HookDecision:
             payload["reason"] = self.reason
         return payload
 
+    def to_claude_code_dict(self) -> dict[str, Any]:
+        """Serialize decision in Claude Code PreToolUse hookSpecificOutput schema."""
+        hook_out: dict[str, Any] = {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": self.decision,
+        }
+        if self.reason:
+            hook_out["permissionDecisionReason"] = self.reason
+        return {"hookSpecificOutput": hook_out}
+
+
+def _is_claude_code_payload(payload: dict[str, Any]) -> bool:
+    """Return True when stdin JSON uses Claude Code snake_case PreToolUse fields."""
+    if any(key in payload for key in ("toolCall", "workspacePaths", "hookEventName")):
+        return False
+    return any(
+        key in payload
+        for key in ("hook_event_name", "tool_name", "tool_input", "permission_mode", "session_id")
+    )
+
 
 def record_scope_escalation(
     target_dir: Path,
@@ -436,7 +456,12 @@ def run_stdin_hook() -> int:
             cwd=cwd_path,
             record_escalation=True,
         )
-        print(json.dumps(decision.to_dict(), ensure_ascii=False))
+        out = (
+            decision.to_claude_code_dict()
+            if _is_claude_code_payload(payload)
+            else decision.to_dict()
+        )
+        print(json.dumps(out, ensure_ascii=False))
         return 0
     except Exception:
         # Fail-open on malformed stdin so unrelated tools are never bricked
