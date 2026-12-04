@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from sdd_parallel import __version__
 from sdd_parallel.autopilot import AutopilotLauncher, extract_session_id_from_stdout
 from sdd_parallel.cli import main
@@ -92,7 +94,11 @@ def test_configure_claude_settings_creates_and_preserves(tmp_path: Path) -> None
                                 {
                                     "type": "command",
                                     "command": "python -m sdd_parallel.hooks.blast_radius_guard",
-                                }
+                                },
+                                {
+                                    "type": "command",
+                                    "command": "exit 2",
+                                },
                             ],
                         },
                     ]
@@ -110,8 +116,9 @@ def test_configure_claude_settings_creates_and_preserves(tmp_path: Path) -> None
     assert updated["sandbox"]["customSandbox"] is False
     assert updated["sandbox"]["autoAllowBashIfSandboxed"] is True
     updated_pre = updated["hooks"]["PreToolUse"]
-    assert len(updated_pre) == 2
+    assert len(updated_pre) == 3
     assert any("user_guard" in json.dumps(rule) for rule in updated_pre)
+    assert any("exit 2" in json.dumps(rule) for rule in updated_pre)
     guard_rules = [
         rule for rule in updated_pre if "sdd_parallel.hooks.blast_radius_guard" in json.dumps(rule)
     ]
@@ -349,8 +356,6 @@ def test_resources_skill_uses_openspec_apply_v2() -> None:
 
 def test_harnesses_registry_launch_and_provision(tmp_path: Path) -> None:
     """Verify HARNESS_REGISTRY centralizes launch building, worktree provisioning, and Gate T3."""
-    import pytest
-
     assert set(HARNESS_REGISTRY) == {"antigravity", "claude-code", "codex"}
     assert get_harness_spec("  CLAUDE-CODE ").harness_id == "claude-code"
 
@@ -381,5 +386,27 @@ def test_harnesses_registry_launch_and_provision(tmp_path: Path) -> None:
             sub_dir = tmp_path / f"contract-{harness_id}"
             sub_dir.mkdir()
             assert spec.validate_contract(sub_dir) == []
+
+
+def test_build_guard_hook_command_does_not_resolve_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify _build_guard_hook_command keeps venv executable path without symlink resolution."""
+    import sys
+
+    from sdd_parallel.plugin_installer import _build_guard_hook_command
+
+    venv_python = tmp_path / ".venv" / "bin" / "python"
+    monkeypatch.setattr(sys, "executable", str(venv_python))
+    monkeypatch.setattr(
+        Path,
+        "resolve",
+        lambda self, strict=False: (_ for _ in ()).throw(
+            AssertionError("Must not call Path.resolve() on sys.executable")
+        ),
+    )
+    cmd = _build_guard_hook_command()
+    expected = f"{venv_python.as_posix()} -X utf8 -m sdd_parallel.hooks.blast_radius_guard"
+    assert cmd == expected
 
 

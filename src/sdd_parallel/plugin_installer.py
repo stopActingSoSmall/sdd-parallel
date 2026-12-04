@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -13,7 +14,7 @@ from sdd_parallel import __version__
 
 def _build_guard_hook_command() -> str:
     """Build POSIX-normalized Python invocation for the blast-radius PreToolUse guard."""
-    python_exe = Path(sys.executable).resolve().as_posix()
+    python_exe = Path(os.path.abspath(sys.executable)).as_posix()
     return f"{python_exe} -X utf8 -m sdd_parallel.hooks.blast_radius_guard"
 
 
@@ -209,8 +210,18 @@ def configure_claude_settings(target_dir: Path) -> Path:
     kept_pre: list[Any] = []
     if isinstance(existing_pre, list):
         for rule in existing_pre:
-            if "sdd_parallel.hooks.blast_radius_guard" not in json.dumps(rule):
-                kept_pre.append(rule)
+            handlers = rule.get("hooks") if isinstance(rule, dict) else None
+            if not isinstance(handlers, list):
+                if "sdd_parallel.hooks.blast_radius_guard" not in json.dumps(rule):
+                    kept_pre.append(rule)
+                continue
+            remaining = [
+                h
+                for h in handlers
+                if "sdd_parallel.hooks.blast_radius_guard" not in json.dumps(h)
+            ]
+            if remaining:
+                kept_pre.append({**rule, "hooks": remaining})
 
     kept_pre.append(
         {
