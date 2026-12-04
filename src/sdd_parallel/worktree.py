@@ -19,6 +19,7 @@ from typing import Any
 from sdd_parallel.adapters import SDDAdapterProtocol, get_adapter
 from sdd_parallel.ast_diff_gate import ASTGateFinding, run_pre_merge_ast_diff_gate
 from sdd_parallel.ast_scanner import ASTHotspotScanner
+from sdd_parallel.harnesses import provision_worktree_harnesses
 from sdd_parallel.hooks.blast_radius_guard import _matches_any_glob
 from sdd_parallel.models import (
     BarrierFeedback,
@@ -30,7 +31,6 @@ from sdd_parallel.models import (
     WavePlan,
     WaveTrack,
 )
-from sdd_parallel.plugin_installer import configure_claude_settings
 from sdd_parallel.registry_merger import (
     is_python_registry_candidate,
     merge_python_additive_registry,
@@ -1003,11 +1003,15 @@ class WorktreeManager:
             hud_lines.extend(self._render_barrier_feedback_lines(feedbacks))
         (wt / "ACTIVE_TRACK.md").write_text("\n".join(hud_lines), encoding="utf-8")
 
-        # 5. Configure Claude Code sandbox (permissions.blockWritesOutsideWorkingDirectories)
-        configure_claude_settings(wt)
+        # 5. Provision harness-specific worktree configurations & exclusions
+        harness_excludes = provision_worktree_harnesses(wt)
+        combined_excludes = list(extra_exclude_entries) if extra_exclude_entries else []
+        for entry in harness_excludes:
+            if entry not in combined_excludes:
+                combined_excludes.append(entry)
 
         # 6. Register injected files in git info/exclude so `git status --porcelain` stays empty
-        self._update_git_exclude(wt, extra_entries=extra_exclude_entries)
+        self._update_git_exclude(wt, extra_entries=combined_excludes or None)
 
     def _update_git_exclude(
         self, worktree_path: Path, extra_entries: Iterable[str] | None = None

@@ -37,6 +37,7 @@ from sdd_parallel.demo import (
     is_demo_sandbox,
     run_demo,
 )
+from sdd_parallel.harnesses import HARNESS_REGISTRY
 from sdd_parallel.hooks.blast_radius_guard import evaluate_tool_access
 from sdd_parallel.manifest import (
     apply_routing_overrides,
@@ -268,7 +269,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--harness",
         type=str,
         default="antigravity",
-        choices=["antigravity", "claude-code", "codex"],
+        choices=sorted(HARNESS_REGISTRY),
         help="Target AI coding harness",
     )
     p_auto.add_argument(

@@ -21,6 +21,7 @@ import pytest
 
 from sdd_parallel.adapters import ADAPTER_REGISTRY, BMADAdapter
 from sdd_parallel.cli import _build_parser
+from sdd_parallel.harnesses import HARNESS_REGISTRY, HarnessSpec
 
 
 def extract_headings(markdown_text: str) -> list[tuple[int, str]]:
@@ -614,6 +615,126 @@ def test_public_design_qa_parity_and_opsec() -> None:
         lowered = content.lower()
         leaked = [marker for marker in forbidden_markers if marker in lowered]
         assert not leaked, f"{label} DESIGN_QA.md leaked private references: {leaked}"
+
+
+def check_harness_registry_completeness(
+    repo_root: Path,
+    tmp_dir: Path,
+    registry: Mapping[str, HarnessSpec] | None = None,
+) -> None:
+    """Verify HARNESS_REGISTRY completeness across CLI, Gate T3, E2E, L2 matrix, and cold-start."""
+    import ast
+
+    target_registry = HARNESS_REGISTRY if registry is None else registry
+
+    # 1. CLI autopilot --harness choices
+    parser = _build_parser()
+    subparsers_action = next(
+        a for a in parser._actions if isinstance(a, argparse._SubParsersAction)
+    )
+    autopilot_parser = subparsers_action.choices.get("autopilot")
+    assert autopilot_parser is not None, "CLI parser missing 'autopilot' subcommand"
+    harness_action = next(
+        a for a in autopilot_parser._actions if "--harness" in a.option_strings
+    )
+    assert harness_action.choices is not None, "--harness option in 'autopilot' must define choices"
+    for harness_id in target_registry:
+        assert harness_id in harness_action.choices, (
+            f"Harness '{harness_id}' missing from 'autopilot --harness' choices: "
+            f"{harness_action.choices}"
+        )
+
+    # 2. Gate T3 contract validation + ci-certified E2E invariants
+    workflow_file = repo_root / ".github" / "workflows" / "harness-integration.yml"
+    workflow_text = (
+        workflow_file.read_text(encoding="utf-8") if workflow_file.is_file() else None
+    )
+    for harness_id, spec in target_registry.items():
+        if spec.validate_contract is not None:
+            contract_dir = tmp_dir / harness_id
+            contract_dir.mkdir(parents=True, exist_ok=True)
+            errors = spec.validate_contract(contract_dir)
+            assert not errors, f"Gate T3 contract validation failed for '{harness_id}': {errors}"
+
+        if spec.support_tier == "ci-certified":
+            assert spec.ci_e2e_test, (
+                f"ci-certified harness '{harness_id}' must declare ci_e2e_test"
+            )
+            e2e_path = repo_root / spec.ci_e2e_test
+            assert e2e_path.is_file(), (
+                f"ci-certified harness '{harness_id}' missing E2E test file: {spec.ci_e2e_test}"
+            )
+            if workflow_text is not None:
+                assert harness_id in workflow_text or e2e_path.name in workflow_text, (
+                    f"ci-certified harness '{harness_id}' not wired into "
+                    ".github/workflows/harness-integration.yml"
+                )
+
+    # 3. Private L2 harness touchpoint matrix (if present on disk)
+    matrix_file = (
+        repo_root
+        / ".agents"
+        / "skills"
+        / "sdd-dev-playbooks"
+        / "references"
+        / "harness-touchpoint-matrix.md"
+    )
+    if matrix_file.is_file():
+        matrix_text = matrix_file.read_text(encoding="utf-8")
+        harnesses_in_matrix = set(
+            re.findall(r"\|\s*\*\*`([a-z0-9_-]+)`\*\*", matrix_text)
+        )
+        assert harnesses_in_matrix, "Failed to parse harnesses from harness-touchpoint-matrix.md"
+        for extra in sorted(set(target_registry.keys()) - harnesses_in_matrix):
+            raise AssertionError(
+                f"Harness '{extra}' registered in HARNESS_REGISTRY but missing from matrix"
+            )
+        for missing in sorted(harnesses_in_matrix - set(target_registry.keys())):
+            raise AssertionError(
+                f"Harness '{missing}' present in matrix but not registered in HARNESS_REGISTRY"
+            )
+
+    # 4. Cold-start isolation: blast_radius_guard.py must never import harnesses.py
+    guard_path = repo_root / "src" / "sdd_parallel" / "hooks" / "blast_radius_guard.py"
+    parsed_guard = ast.parse(guard_path.read_text(encoding="utf-8"), filename=guard_path.name)
+    for node in ast.walk(parsed_guard):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert "harnesses" not in alias.name, (
+                    "blast_radius_guard.py must not import harnesses for cold-start isolation"
+                )
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            assert "harnesses" not in node.module, (
+                "blast_radius_guard.py must not import harnesses for cold-start isolation"
+            )
+
+
+def test_harness_registry_completeness(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parent.parent
+    check_harness_registry_completeness(repo_root, tmp_path)
+
+
+def test_missing_harness_detected(tmp_path: Path) -> None:
+    from sdd_parallel.models import EffortTier
+
+    repo_root = Path(__file__).resolve().parent.parent
+    dummy_registry: dict[str, HarnessSpec] = dict(HARNESS_REGISTRY)
+    dummy_registry["_eval_dummy"] = HarnessSpec(
+        harness_id="_eval_dummy",
+        binary="dummy",
+        model_map={EffortTier.MEDIUM: "dummy-m"},
+        build_argv=lambda p, m, e, w, b: [b, p],
+    )
+
+    with pytest.raises(
+        AssertionError,
+        match=(
+            r"(Harness '_eval_dummy' missing from 'autopilot --harness' choices|"
+            r"Harness '_eval_dummy' registered in HARNESS_REGISTRY but missing from matrix)"
+        ),
+    ):
+        check_harness_registry_completeness(repo_root, tmp_path, registry=dummy_registry)
+
 
 
 

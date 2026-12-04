@@ -9,25 +9,12 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from sdd_parallel.harnesses import (
+    build_harness_launch,
+    get_harness_spec,
+    resolve_model_for_effort,
+)
 from sdd_parallel.models import EffortTier, WavePlan, WaveTrack
-
-_MODEL_MAP: dict[str, dict[EffortTier, str]] = {
-    "antigravity": {
-        EffortTier.HIGH: "pro",
-        EffortTier.MEDIUM: "flash",
-        EffortTier.LOW: "flash_lite",
-    },
-    "claude-code": {
-        EffortTier.HIGH: "claude-opus-4-6",
-        EffortTier.MEDIUM: "claude-sonnet-4-6",
-        EffortTier.LOW: "claude-haiku-4-5",
-    },
-    "codex": {
-        EffortTier.HIGH: "o3-high",
-        EffortTier.MEDIUM: "codex-medium",
-        EffortTier.LOW: "codex-mini",
-    },
-}
 
 
 def extract_session_id_from_stdout(stdout: str) -> str | None:
@@ -76,9 +63,7 @@ class AutopilotLauncher:
     @staticmethod
     def resolve_model_for_effort(harness: str, effort: EffortTier) -> str:
         """Map abstract EffortTier (low/medium/high) to harness-specific model ID."""
-        h_key = harness.strip().lower()
-        tier_map = _MODEL_MAP.get(h_key, _MODEL_MAP["antigravity"])
-        return tier_map.get(effort, tier_map[EffortTier.MEDIUM])
+        return resolve_model_for_effort(harness, effort)
 
     def _build_track_prompt(
         self,
@@ -129,9 +114,8 @@ class AutopilotLauncher:
         if target_wave is None:
             raise ValueError(f"Wave {wave_number} not found in plan")
 
-        h_norm = harness.strip().lower()
-        if h_norm not in _MODEL_MAP:
-            raise ValueError(f"Unsupported harness '{harness}'. Choose from: {sorted(_MODEL_MAP)}")
+        spec = get_harness_spec(harness)
+        h_norm = spec.harness_id
 
         specs: list[dict[str, Any]] = []
         for track in target_wave.tracks:
@@ -151,45 +135,15 @@ class AutopilotLauncher:
                 wave_number, track, wt_path, sdd_kit=plan.sdd_kit
             )
 
-            env: dict[str, str] = {}
-            if h_norm == "antigravity":
-                argv = [
-                    self.agy_cmd,
-                    "-p",
-                    prompt,
-                    "--model",
-                    model_id,
-                    "--effort",
-                    track.effort.value,
-                    "--mode",
-                    "auto",
-                    "--output-format",
-                    "json",
-                ]
-            elif h_norm == "claude-code":
-                env["CLAUDE_CODE_SUBAGENT_EFFORT"] = track.effort.value
-                env["CLAUDE_CODE_PLUGIN_DIR_WATCH"] = "0"
-                env["CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND"] = "1"
-                argv = [
-                    "claude",
-                    "-p",
-                    prompt,
-                    "--model",
-                    model_id,
-                    "--output-format",
-                    "json",
-                ]
-            else:
-                argv = [
-                    "codex",
-                    "exec",
-                    "--cd",
-                    wt_path.as_posix(),
-                    "--trust",
-                    "--model",
-                    model_id,
-                    prompt,
-                ]
+            binary_override = self.agy_cmd if h_norm == "antigravity" else None
+            argv, env = build_harness_launch(
+                h_norm,
+                prompt=prompt,
+                model=model_id,
+                effort=track.effort,
+                worktree_path=wt_path,
+                binary_override=binary_override,
+            )
 
             specs.append(
                 {

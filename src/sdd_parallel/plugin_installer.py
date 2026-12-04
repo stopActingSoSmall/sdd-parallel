@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
 from typing import Any
 
 from sdd_parallel import __version__
+
+
+def _build_guard_hook_command() -> str:
+    """Build POSIX-normalized Python invocation for the blast-radius PreToolUse guard."""
+    python_exe = Path(os.path.abspath(sys.executable)).as_posix()
+    return f"{python_exe} -X utf8 -m sdd_parallel.hooks.blast_radius_guard"
 
 
 def default_plugin_dir() -> Path:
@@ -34,8 +41,7 @@ def install_plugin(
     skill_dest_dir = dest / "skills" / "sdd-parallel"
     skill_dest_dir.mkdir(parents=True, exist_ok=True)
 
-    python_exe = Path(sys.executable).resolve().as_posix()
-    hook_cmd = f"{python_exe} -X utf8 -m sdd_parallel.hooks.blast_radius_guard"
+    hook_cmd = _build_guard_hook_command()
 
     plugin_manifest: dict[str, Any] = {
         "name": "sdd-parallel",
@@ -46,24 +52,23 @@ def install_plugin(
         ),
         "package_root": pkg_root.as_posix(),
         "skills": ["skills/sdd-parallel/SKILL.md"],
-        "hooks": "hooks.json",
         "mcp_config": "mcp_config.json",
     }
 
     hooks_manifest: dict[str, Any] = {
-        "hooks": {
+        "sdd-parallel-guard": {
             "PreToolUse": [
                 {
                     "matcher": (
                         "write_to_file|replace_file_content|"
-                        "multi_replace_file_content|Write|Edit|MultiEdit|"
-                        "NotebookEdit|Bash|run_command|cmd|powershell"
+                        "multi_replace_file_content|write_file|edit_file|"
+                        "Write|Edit|MultiEdit|NotebookEdit|Bash|"
+                        "run_command|cmd|powershell"
                     ),
                     "hooks": [
                         {
                             "type": "command",
                             "command": hook_cmd,
-                            "onFailure": "block",
                         }
                     ],
                 }
@@ -196,6 +201,42 @@ def configure_claude_settings(target_dir: Path) -> Path:
         sandbox["autoAllowBashIfSandboxed"] = True
     else:
         data["sandbox"] = {"autoAllowBashIfSandboxed": True}
+
+    hooks_obj = data.get("hooks")
+    hooks_dict: dict[str, Any] = hooks_obj if isinstance(hooks_obj, dict) else {}
+    data["hooks"] = hooks_dict
+
+    existing_pre = hooks_dict.get("PreToolUse")
+    kept_pre: list[Any] = []
+    if isinstance(existing_pre, list):
+        for rule in existing_pre:
+            handlers = rule.get("hooks") if isinstance(rule, dict) else None
+            if not isinstance(handlers, list):
+                if "sdd_parallel.hooks.blast_radius_guard" not in json.dumps(rule):
+                    kept_pre.append(rule)
+                continue
+            remaining = [
+                h
+                for h in handlers
+                if "sdd_parallel.hooks.blast_radius_guard" not in json.dumps(h)
+            ]
+            if remaining:
+                kept_pre.append({**rule, "hooks": remaining})
+
+    kept_pre.append(
+        {
+            "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|run_command|cmd|powershell",
+            "hooks": [
+                {
+                    "type": "command",
+                    "command": _build_guard_hook_command(),
+                    "onFailure": "block",
+                }
+            ],
+        }
+    )
+    hooks_dict["PreToolUse"] = kept_pre
+
     settings_file.write_text(
         json.dumps(data, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",

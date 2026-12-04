@@ -578,7 +578,7 @@ def test_cli_autopilot_dry_run_and_execution(
     assert rc == 0
     specs = json.loads(buf.getvalue())
     assert len(specs) == 1
-    assert specs[0]["argv"][0] == "agy"
+    assert Path(specs[0]["argv"][0]).stem.lower() == "agy"
     assert specs[0]["argv"][1] == "-p"
 
     # 2. Execute via WaveRunner
@@ -889,5 +889,36 @@ def test_cyclic_review_cli_error_has_no_internal_task_leak(
         inv("prompt", None, effort, tmp_path)
         expected_model = AutopilotLauncher.resolve_model_for_effort(harness, effort)
         assert expected_model in captured_argvs[-1]
+
+
+def test_default_invoker_delegates_to_harnesses_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sdd_parallel.runner import _create_default_invoker
+
+    captured: list[dict[str, Any]] = []
+
+    def fake_run(
+        argv: list[str], cwd: Path, env: Any, timeout_seconds: float
+    ) -> subprocess.CompletedProcess[str]:
+        captured.append({"argv": list(argv), "cwd": cwd, "env": env})
+        return subprocess.CompletedProcess(args=argv, returncode=0, stdout="{}", stderr="")
+
+    monkeypatch.setattr("sdd_parallel.runner._run_harness_subprocess", fake_run)
+
+    cc_inv = _create_default_invoker(
+        "claude-code",
+        timeout_seconds=15.0,
+        extra_env={"CLAUDE_CODE_SUBAGENT_EFFORT": "low", "CUSTOM_TOKEN": "1"},
+    )
+    cc_inv("go", None, EffortTier.HIGH, tmp_path)
+    assert captured[-1]["argv"][:2] == ["claude", "-p"]
+    assert captured[-1]["env"]["CLAUDE_CODE_SUBAGENT_EFFORT"] == "low"
+    assert captured[-1]["env"]["CUSTOM_TOKEN"] == "1"
+
+    bad_inv = _create_default_invoker("unknown-harness", timeout_seconds=10.0)
+    with pytest.raises(ValueError, match="Unsupported harness"):
+        bad_inv("go", None, EffortTier.MEDIUM, tmp_path)
+
 
 
