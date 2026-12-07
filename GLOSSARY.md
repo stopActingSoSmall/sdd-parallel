@@ -113,8 +113,8 @@ _Avoid_: core file, shared file, bottleneck
 Code: `FileRole.SPINE`, `DEFAULT_CONTRACT_GLOBS`, `is_contract_file`
 
 **Spine Bucket**:
-A directory of sequentially numbered artifacts (such as schema migrations or architectural decision records) ordered by sequence number rather than filename.
-Rule: **TaskNode** units writing any files inside the same **Spine Bucket** in their **Write Surface** always run **in different Waves in a fixed order** via a **directed ConflictEdge**, even when their filenames differ.
+A directory of sequentially numbered artifacts (such as schema migrations or architectural decision records) grouped at the directory level rather than by filename.
+Rule: **TaskNode** units writing any files inside the same **Spine Bucket** in their **Write Surface** always run **in different Waves in a fixed order** via a **directed ConflictEdge**, ordered by explicit dependencies, completed-wave history, or task-list order even when filenames differ.
 _Avoid_: migration folder, locked directory
 Code: `DEFAULT_SPINE_BUCKET_GLOBS`, `extract_spine_bucket`
 
@@ -358,7 +358,7 @@ _Avoid_: infinite agent loop, parent polling
 Code: `BoundedCyclicReviewPolicy`, `IterationDirective`, `ReviewVerdict`
 
 **Run Manifest**:
-The structured execution-fact ledger recorded **at Barrier Checkpoint (after merge)** strictly before **Track Slot** reset, capturing commit hashes, changed files, prevented **ConflictEdge** constraints, and **Track Worker** session identifiers for audit and external observability.
+The structured execution-fact ledger recorded **at Barrier Checkpoint (before merge)** strictly before **Track Slot** reset, capturing commit hashes, changed files, prevented **ConflictEdge** constraints, and **Track Worker** session identifiers for audit and external observability.
 _Avoid_: telemetry log, trace dump
 Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 
@@ -375,7 +375,7 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 - A **WavePlan** partitions 100% of unfinished **TaskNode** units into ordered **Wave** steps preceded by **Wave 0**.
 - Each **Wave** contains mutually conflict-free **WaveTrack** assignments, and each **WaveTrack** binds to one persistent **Track Slot**, one **Track Branch**, one **Track Worker**, one **Track Context**, and one **LockManifest** enforced by **Scope Guard**.
 - A **Scope Escalation** recorded during a **Wave** is resolved **at Barrier Checkpoint (during merge)**, expanding the **TaskNode**'s **Write Surface** and rescheduling it into a later **Wave**; a failed **Barrier Checkpoint** isolates the culprit via **Partial Barrier Merge** and **Culprit Isolation**, preserves its work on a **Safety Backup Branch**, and passes **Barrier Feedback** into the next **Wave**'s **Track Context**.
-- A **Wave** ends at a **Barrier Checkpoint** running **Pre-Merge AST Diff Gate** (before merge), **Monotonic Status Merger** and **AST Registry Merger** (during merge), and **Checkpoint Quality Gate** (after merge), then records a **Run Manifest** before resetting **Track Slot** directories.
+- A **Wave** ends at a **Barrier Checkpoint** running **Pre-Merge AST Diff Gate** and recording a **Run Manifest** (before merge), running **Monotonic Status Merger** and **AST Registry Merger** (during merge), and running **Checkpoint Quality Gate** (after merge) before resetting **Track Slot** directories.
 - Executed **before Barrier Checkpoint**, **Wave Abort** cancels an *unmerged* **Wave**; executed **after Wave merge**, **LIFO Wave Rollback** reverts the most recently *merged* **Wave**.
 - **TaskStructuralSignals** flow outward to external routing systems, **Routing Override** flows inward to supersede **EffortTier** for **Track Worker** launches, and **Run Manifest** flows outward to external observability systems.
 
@@ -421,7 +421,7 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 > **Domain expert:** "Under the planned intent-passport flow, each task receives a **TaskIntentVector** describing its proposed utilities and invariants. An optional **Intent Collision Classifier** compares those vectors and inserts a preventive **ConflictEdge**—or pushes the shared helper into **Wave 0**—before any **Track Worker** starts."
 >
 > **Dev:** "And where do model benchmarks, reasoning-effort selection, and token cost analytics live?"
-> **Domain expert:** "Outside this core. We export **TaskStructuralSignals** in the **WavePlan**, accept per-task model decisions inward via a **Routing Override** (falling back to **EffortTier** only when omitted), and emit a **Run Manifest** **at Barrier Checkpoint (after merge)** for external observability tools."
+> **Domain expert:** "Outside this core. We export **TaskStructuralSignals** in the **WavePlan**, accept per-task model decisions inward via a **Routing Override** (falling back to **EffortTier** only when omitted), and emit a **Run Manifest** **at Barrier Checkpoint (before merge)** for external observability tools."
 
 ---
 

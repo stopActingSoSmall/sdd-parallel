@@ -113,8 +113,8 @@ _Avoid_: core file, shared file, bottleneck
 Code: `FileRole.SPINE`, `DEFAULT_CONTRACT_GLOBS`, `is_contract_file`
 
 **Spine Bucket**:
-Каталог последовательно нумеруемых артефактов (например, миграций схемы или записей архитектурных решений), упорядоченных по номеру версии, а не по имени файла.
-Rule: **TaskNode**, затрагивающие файлы одного **Spine Bucket** в **Write Surface**, всегда идут **в разных Wave в заданном порядке** через **направленное ConflictEdge**, даже при несовпадающих именах файлов.
+Каталог последовательно нумеруемых артефактов (например, миграций схемы или записей архитектурных решений), группируемый на уровне каталога, а не имени файла.
+Rule: **TaskNode**, затрагивающие файлы одного **Spine Bucket** в **Write Surface**, всегда идут **в разных Wave в заданном порядке** через **направленное ConflictEdge** (по явным зависимостям, истории волн или порядку в списке задач), даже при несовпадающих именах файлов.
 _Avoid_: migration folder, locked directory
 Code: `DEFAULT_SPINE_BUCKET_GLOBS`, `extract_spine_bucket`
 
@@ -358,7 +358,7 @@ _Avoid_: infinite agent loop, parent polling
 Code: `BoundedCyclicReviewPolicy`, `IterationDirective`, `ReviewVerdict`
 
 **Run Manifest**:
-Структурированный реестр фактов исполнения, записываемый **на Barrier Checkpoint (после слияния)** строго до сброса **Track Slot** и фиксирующий хэши коммитов, изменённые файлы, предотвращённые **ConflictEdge** и идентификаторы сессий **Track Worker** для аудита и внешней наблюдаемости.
+Структурированный реестр фактов исполнения, записываемый **на Barrier Checkpoint (до слияния)** строго до сброса **Track Slot** и фиксирующий хэши коммитов, изменённые файлы, предотвращённые **ConflictEdge** и идентификаторы сессий **Track Worker** для аудита и внешней наблюдаемости.
 _Avoid_: telemetry log, trace dump
 Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 
@@ -375,7 +375,7 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 - **WavePlan** распределяет 100% незавершённых **TaskNode** по упорядоченным **Wave**, которым предшествует **Wave 0**.
 - Каждая **Wave** состоит из взаимно бесконфликтных **WaveTrack**; каждый **WaveTrack** закрепляется за одним постоянным **Track Slot**, одной **Track Branch**, одним **Track Worker**, одним **Track Context** и одним **LockManifest** под контролем **Scope Guard**.
 - **Scope Escalation**, зафиксированный в ходе **Wave**, обрабатывается **на Barrier Checkpoint (при слиянии)**: расширяет **Write Surface** затронутого **TaskNode** и переносит его в последующую **Wave**; сбой на **Barrier Checkpoint** изолирует виновника через **Partial Barrier Merge** и **Culprit Isolation**, сохраняет его код в **Safety Backup Branch** и передаёт **Barrier Feedback** в **Track Context** следующей **Wave**.
-- Каждая **Wave** завершается на **Barrier Checkpoint**, проходя **Pre-Merge AST Diff Gate** (до слияния), **Monotonic Status Merger** и **AST Registry Merger** (при слиянии), а также **Checkpoint Quality Gate** (после слияния), после чего записывается **Run Manifest** до сброса **Track Slot**.
+- Каждая **Wave** завершается на **Barrier Checkpoint**, проходя **Pre-Merge AST Diff Gate** и запись **Run Manifest** (до слияния), **Monotonic Status Merger** и **AST Registry Merger** (при слиянии), а также **Checkpoint Quality Gate** (после слияния) до сброса **Track Slot**.
 - **До Barrier Checkpoint** активная *не слитая* **Wave** отменяется через **Wave Abort**; **после слияния Wave** последняя *слитая* **Wave** откатывается через **LIFO Wave Rollback**.
 - **TaskStructuralSignals** экспортируются наружу внешним системам маршрутизации, **Routing Override** поступает внутрь поверх **EffortTier** при запуске **Track Worker**, а **Run Manifest** экспортируется наружу для аудита и систем наблюдаемости.
 
@@ -421,7 +421,7 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 > **Эксперт домена:** «В планируемом контуре паспортов намерений каждая задача получает **TaskIntentVector** с описанием предлагаемых утилит и инвариантов. Опциональный **Intent Collision Classifier** сравнит эти паспорта и добавит упреждающее **ConflictEdge** — либо предложит вынести общий хелпер в **Wave 0** — ещё до запуска **Track Worker**».
 >
 > **Разработчик:** «А где живут бенчмарки моделей, выбор глубины рассуждений и аналитика затрат токенов?»
-> **Эксперт домена:** «За пределами этого ядра. Мы экспортируем **TaskStructuralSignals** в **WavePlan**, принимаем внешние решения о моделях через **Routing Override** (откатываясь на **EffortTier** лишь при его отсутствии) и записываем **Run Manifest** **на Barrier Checkpoint (после слияния)** для внешних систем наблюдаемости».
+> **Эксперт домена:** «За пределами этого ядра. Мы экспортируем **TaskStructuralSignals** в **WavePlan**, принимаем внешние решения о моделях через **Routing Override** (откатываясь на **EffortTier** лишь при его отсутствии) и записываем **Run Manifest** **на Barrier Checkpoint (до слияния)** для внешних систем наблюдаемости».
 
 ---
 
