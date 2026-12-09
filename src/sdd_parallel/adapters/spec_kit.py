@@ -460,9 +460,21 @@ class SpecKitAdapter:
         spec_roots = [self.specify_dir / "specs", self.repo_root / "specs"]
         for root in spec_roots:
             if root.is_dir():
-                for target_name in ("spec.md", "plan.md", "data-model.md"):
+                for target_name in (
+                    "spec.md",
+                    "plan.md",
+                    "data-model.md",
+                    "research.md",
+                    "quickstart.md",
+                ):
                     for p in sorted(root.glob(f"*/{target_name}")):
-                        forbidden[p.relative_to(self.repo_root).as_posix()] = reason
+                        if p.is_file():
+                            forbidden[p.relative_to(self.repo_root).as_posix()] = reason
+                for contracts_dir in sorted(root.glob("*/contracts")):
+                    if contracts_dir.is_dir():
+                        for p in sorted(contracts_dir.rglob("*")):
+                            if p.is_file():
+                                forbidden[p.relative_to(self.repo_root).as_posix()] = reason
         return forbidden
 
     def _resolve_feature_slug_for_task(self, task_id: str) -> str:
