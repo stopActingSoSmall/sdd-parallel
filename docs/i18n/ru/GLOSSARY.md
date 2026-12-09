@@ -28,8 +28,8 @@
 | **TaskStatus** | Состояние цикла | Отслеживает прогресс **TaskNode** | Движется вперёд; сброс только при эскалации, отклонении или откате |
 | **Write Surface** | Множество файлов | Файлы для создания или правки в **TaskNode** | Ограничено **LockManifest**; расширяется только через **Scope Escalation** |
 | **Read Surface** | Множество файлов | Файлы только для чтения или импорта в **TaskNode** | Только чтение |
-| **Status Tracker** | Разделяемый артефакт **SDD Kit** | Фиксирует текущий **TaskStatus** каждого **TaskNode** | Обновляется **Track Worker** (сводится **Monotonic Status Merger**) или **Kit Adapter** |
-| **Protected Contract** | Разделяемый артефакт **SDD Kit** | Общий контракт проектирования, архитектуры или конфига | Заблокирован на чтение; правится на главной ветке в **Wave 0** или между **Wave** |
+| **Status Tracker** | Разделяемый артефакт **SDD Kit** | Фиксирует текущий **TaskStatus** каждого **TaskNode** | Обновляется **во время Wave** **Track Worker** (сводится **Monotonic Status Merger**) или **Kit Adapter** |
+| **Protected Contract** | Разделяемый артефакт **SDD Kit** | Общий контракт проектирования, архитектуры или конфига | **Только чтение** **во время Wave**; правится на главной ветке в **Wave 0** или между **Wave** |
 
 **SDD Kit**:
 Внешняя методология спецификаций, управляющая дорожной картой, контрактами проектирования и артефактами задач в репозитории в собственном формате.
@@ -64,19 +64,19 @@ _Avoid_: target files, touched files
 Code: `TaskNode.write_files`, `WaveTrack.exclusive_write_files` (wire: `"write_files"`)
 
 **Read Surface**:
-Множество файлов репозитория, чтение или импорт которых требуется при исполнении **TaskNode** без права их модификации.
+Множество файлов репозитория, доступных **TaskNode** в режиме **только чтение** (для чтения или импорта).
 _Avoid_: context files
 Code: `TaskNode.read_files` (wire: `"read_files"`)
 
 **Status Tracker**:
 Разделяемый артефакт внешнего **SDD Kit**, фиксирующий текущий **TaskStatus** каждого **TaskNode**.
-Rule: Он обновляется во время **Wave** параллельными процессами **Track Worker** (со сведением через **Monotonic Status Merger**) либо **на Barrier Checkpoint** через **Kit Adapter**.
+Rule: Обновляется **во время Wave** параллельными процессами **Track Worker** (сводится **на Barrier Checkpoint (при слиянии)** через **Monotonic Status Merger**) и синхронизируется **на Barrier Checkpoint (после слияния)** или при **LIFO Wave Rollback** через **Kit Adapter**.
 _Avoid_: status file, progress log, backlog file
 Code: `SDDAdapterProtocol.get_status_files`, `SDDAdapterProtocol.reset_tasks_status`
 
 **Protected Contract**:
-Разделяемый артефакт внешнего **SDD Kit** (проектный, архитектурный или конфигурационный), исключённый из параллельных правок на время **Wave**.
-Rule: Он обновляется только на главной ветке вне параллельного исполнения (в **Wave 0** или между **Wave**) и блокируется в режиме чтения для каждого **Track Worker** на всю длительность **Wave**.
+Разделяемый артефакт внешнего **SDD Kit**, содержащий общие контракты проектирования, архитектуры или конфигурации.
+Rule: Блокируется (**только чтение**) для каждого **Track Worker** **во время Wave**; обновляется только на главной ветке вне параллельного исполнения (в **Wave 0** или между **Wave**).
 _Avoid_: locked spec, static doc
 Code: `SDDAdapterProtocol.get_forbidden_files`, `LockManifest.forbidden_files` (wire: `"forbidden_files"`)
 
@@ -237,7 +237,7 @@ Code: `HookDecision`, `evaluate_tool_access`, `configure_claude_settings`
 
 **Scope Escalation**:
 Штатный протокол динамического расширения границ задачи во время **Wave** при обращении **Track Worker** к файлу, запрещённому в **LockManifest**.
-Rule: Во время **Wave** **Track Worker** останавливает правку и фиксирует запрос расширения; **на Barrier Checkpoint (при слиянии)** ядро добавляет файл в **Write Surface** этого **TaskNode** и переносит его в последующую **Wave**.
+Rule: **Во время Wave** **Track Worker** останавливает правку и фиксирует запрос расширения; **на Barrier Checkpoint (до слияния)** ядро добавляет файл в **Write Surface** этого **TaskNode** и переносит его в последующую **Wave**.
 _Avoid_: lock violation, barrier NACK, permission error
 Code: `record_scope_escalation`, `WorktreeManager.check_scope_escalations`, `TaskStatus.ESCALATED_DEFERRED`
 
@@ -251,8 +251,8 @@ Code: `record_scope_escalation`, `WorktreeManager.check_scope_escalations`, `Tas
 | **Checkpoint Quality Gate** | **на Barrier Checkpoint (после слияния)** | Интегрированная главная ветка | Подтверждает здоровье ветки или запускает **Culprit Isolation** |
 | **Partial Barrier Merge** | **на Barrier Checkpoint (при слиянии)** | Сбой любого трека на аудите/шлюзе | Фиксирует здоровые **Track Branch**; изолирует сбойный **WaveTrack** |
 | **Culprit Isolation** | **на Barrier Checkpoint (при слиянии)** | Сбой общего **Checkpoint Quality Gate** | Последовательно перенакатывает кандидатов для поиска виновника |
-| **Safety Backup Branch** | **на Barrier Checkpoint (при слиянии)** / откат | До отклонения трека или **LIFO Wave Rollback** | Сохраняет коммиты **Track Worker** вне главной ветки |
-| **Barrier Feedback** | **на Barrier Checkpoint (после слияния)** | Перенос сбойного **WaveTrack** | Передаёт диагностику сбоя в **Track Context** следующей **Wave** |
+| **Safety Backup Branch** | **на Barrier Checkpoint** (до/при/после слияния) / откат | До отклонения трека или **LIFO Wave Rollback** | Сохраняет коммиты **Track Worker** вне главной ветки |
+| **Barrier Feedback** | **на Barrier Checkpoint** (до/при/после слияния) | Перенос сбойного **WaveTrack** | Передаёт диагностику сбоя в **Track Context** следующей **Wave** |
 | **Wave Abort** | **до Barrier Checkpoint** (не слита) | Отмена активной **Wave** | Сбрасывает **Track Slot**, не трогая главную ветку |
 | **LIFO Wave Rollback** | **после слияния Wave** (слита) | Баг после слияния последней **Wave** | Откатывает главную ветку к добарьерному коммиту в порядке LIFO |
 
@@ -284,7 +284,7 @@ _Avoid_: text merger, regex merger
 Code: `merge_python_additive_registry`, `is_python_registry_candidate`
 
 **Partial Barrier Merge**:
-Режим барьерной интеграции, выполняемый **на Barrier Checkpoint (при слиянии)**, при котором здоровые коммиты **Track Branch** инкрементально фиксируются в главной ветке, а сбойные **WaveTrack** изолируются и откладываются без потери работы здоровых соседей.
+Режим барьерной интеграции, выполняемый **на Barrier Checkpoint (при слиянии)**, при котором здоровые коммиты **Track Branch** инкрементально фиксируются в главной ветке, а сбойные **WaveTrack** изолируются и **переносятся в последующую Wave** без потери работы здоровых соседей.
 _Avoid_: best-effort merge, cherry-pick
 Code: `PartialMergeOutcome`, `WorktreeManager.merge_wave`
 
@@ -374,7 +374,7 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 - Семантические пересечения по **Impact Radius**, **Namespace Token** или **TaskIntentVector** порождают **Type-2 Collision** и ставят задачи **в разных Wave** через **ненаправленное ConflictEdge** (включая предсказания **Intent Collision Classifier**).
 - **WavePlan** распределяет 100% незавершённых **TaskNode** по упорядоченным **Wave**, которым предшествует **Wave 0**.
 - Каждая **Wave** состоит из взаимно бесконфликтных **WaveTrack**; каждый **WaveTrack** закрепляется за одним постоянным **Track Slot**, одной **Track Branch**, одним **Track Worker**, одним **Track Context** и одним **LockManifest** под контролем **Scope Guard**.
-- **Scope Escalation**, зафиксированный в ходе **Wave**, обрабатывается **на Barrier Checkpoint (при слиянии)**: расширяет **Write Surface** затронутого **TaskNode** и переносит его в последующую **Wave**; сбой на **Barrier Checkpoint** изолирует виновника через **Partial Barrier Merge** и **Culprit Isolation**, сохраняет его код в **Safety Backup Branch** и передаёт **Barrier Feedback** в **Track Context** следующей **Wave**.
+- **Scope Escalation**, зафиксированный **во время Wave**, обрабатывается **на Barrier Checkpoint (до слияния)**: расширяет **Write Surface** затронутого **TaskNode** и переносит его в последующую **Wave**; сбой на **Barrier Checkpoint** изолирует виновника через **Partial Barrier Merge** и **Culprit Isolation**, сохраняет его код в **Safety Backup Branch** и передаёт **Barrier Feedback** в **Track Context** следующей **Wave**.
 - Каждая **Wave** завершается на **Barrier Checkpoint**, проходя **Pre-Merge AST Diff Gate** и запись **Run Manifest** (до слияния), **Monotonic Status Merger** и **AST Registry Merger** (при слиянии), а также **Checkpoint Quality Gate** (после слияния) до сброса **Track Slot**.
 - **До Barrier Checkpoint** активная *не слитая* **Wave** отменяется через **Wave Abort**; **после слияния Wave** последняя *слитая* **Wave** откатывается через **LIFO Wave Rollback**.
 - **TaskStructuralSignals** экспортируются наружу внешним системам маршрутизации, **Routing Override** поступает внутрь поверх **EffortTier** при запуске **Track Worker**, а **Run Manifest** экспортируется наружу для аудита и систем наблюдаемости.
@@ -389,7 +389,7 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 > **Эксперт домена:** «Ядро обнаружит оба **SDD Kit**, активирует только тот, где есть незавершённые **TaskNode**, и выдаст диагностику о сосуществовании. Его **Kit Adapter** загрузит задачи, а **Symbol Linking** преобразует имена классов в пути внутри пустой **Write Surface**».
 >
 > **Разработчик:** «Подожди, а если у **TaskNode** уже явно задана **Write Surface**, и при этом текст упоминает базовую модель данных из **Spine File**?»
-> **Эксперт домена:** «Поскольку **Write Surface** уже заполнена, **Symbol Linking** добавит косвенно упомянутый **Spine File** только в **Impact Radius**, не создавая ложного **ConflictEdge**. И помни: пока **Status Tracker** сверяется по правилам **SDD Kit**, общий **Protected Contract** для **Epic** заблокирован в режиме чтения до конца **Wave**».
+> **Эксперт домена:** «Поскольку **Write Surface** уже заполнена, **Symbol Linking** добавит косвенно упомянутый **Spine File** только в **Impact Radius**, не создавая ложного **ConflictEdge**. И помни: пока **Status Tracker** сверяется по правилам **SDD Kit**, общий **Protected Contract** для **Epic** заблокирован (**только чтение**) **во время Wave**».
 
 ### 2. Планирование коллизий без пересечения файлов
 
@@ -405,7 +405,7 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 > **Эксперт домена:** «**Scope Guard** немедленно заблокирует запись по правилам **LockManifest**. Вместо попытки обхода **Track Worker** инициирует **Scope Escalation** и останавливает модификацию этого файла».
 >
 > **Разработчик:** «Это сломает всю текущую **Wave**?»
-> **Эксперт домена:** «Вовсе нет. **На Barrier Checkpoint (при слиянии)** здоровые соседние треки спокойно вольются в главную ветку. Ядро добавит запрошенный файл в **Write Surface** эскалированного **TaskNode** и автоматически перепланирует его в следующую **Wave** в составе **WavePlan**».
+> **Эксперт домена:** «Вовсе нет. **На Barrier Checkpoint (до слияния)** ядро добавит запрошенный файл в **Write Surface** эскалированного **TaskNode** и автоматически перепланирует его в следующую **Wave** в составе **WavePlan**; здоровые соседние треки затем спокойно вольются в главную ветку».
 
 ### 4. Частичный барьерный мердж, восстановление и откат
 
@@ -432,6 +432,6 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 - **«Blast radius» против `Impact Radius` и `LockManifest` (разрешено):** ранее словосочетание перегружалось и для распространения изменений по графу вызовов, и для периметра блокировки записи. Разведено: **Impact Radius** — семантическая окрестность графа вызовов/импортов вокруг **Write Surface**; **LockManifest** (под контролем **Scope Guard**) — периметр допустимой записи внутри **Track Slot**.
 - **`Spine File` против `Spine Bucket`, `Standard Module` и `Additive Registry` (разрешено):** **Spine File** и **Spine Bucket** ставят задачи **в разных Wave в заданном порядке** через **направленное ConflictEdge** (один файл ядра против одного последовательно нумеруемого каталога); **Standard Module** ставит задачи **в разных Wave** через **ненаправленное ConflictEdge**, если не выполняется **Intra-File Function Isolation**; **Additive Registry** допускает задачи **в одной Wave** со сведением через **AST Registry Merger**.
 - **`Type-1 Collision` против `Type-2 Collision` (разрешено):** **Type-1 Collision** — текстовый конфликт слияния из-за общего **Standard Module** в **Write Surface** без **Intra-File Function Isolation**; **Type-2 Collision** сливается чисто без текстовых маркеров, но ломает семантику в классах A–H (**Impact Radius**, **Spine Bucket**, **Namespace Token**, **Pre-Merge AST Diff Gate** и **Intent Collision Classifier**).
-- **`Scope Escalation` против `Barrier Feedback` (разрешено):** **Scope Escalation** инициируется *самим **Track Worker** во время **Wave*** при блокировке со стороны **LockManifest** и разрешается **на Barrier Checkpoint (при слиянии)**; **Barrier Feedback** формируется *ядром **на Barrier Checkpoint (после слияния)*** при отказе слияния, **Pre-Merge AST Diff Gate** или **Checkpoint Quality Gate**.
+- **`Scope Escalation` против `Barrier Feedback` (разрешено):** **Scope Escalation** инициируется *самим **Track Worker** **во время Wave*** при блокировке со стороны **LockManifest** и разрешается **на Barrier Checkpoint (до слияния)**; **Barrier Feedback** формируется *ядром на **Barrier Checkpoint*** (до/при/после слияния) при отказе на **Pre-Merge AST Diff Gate**, при слиянии или на **Checkpoint Quality Gate**.
 - **`Wave Abort` против `LIFO Wave Rollback` (разрешено):** **Wave Abort** выполняется **до Barrier Checkpoint** для отмены *ещё не слитой* **Wave** внутри **Track Slot** без изменения главной ветки; **LIFO Wave Rollback** выполняется **после слияния Wave** для транзакционного отката последней *уже слитой* **Wave** с сохранением **Safety Backup Branch** и сбросом **TaskStatus**.
 - **`EffortTier` против `Routing Override` и внешних систем фабрики (разрешено):** конкретные внешние продукты маршрутизации моделей и наблюдаемости принадлежат отдельным ограниченным контекстам за пределами этого глоссария. Данный домен владеет только своими узкими контрактами (**TaskStructuralSignals**, **Routing Override**, **Run Manifest**) и сохраняет **EffortTier** строго как грубую подсказку по умолчанию.

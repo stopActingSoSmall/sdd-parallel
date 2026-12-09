@@ -543,6 +543,77 @@ def check_glossary_code_anchors(repo_root: Path) -> list[DriftFinding]:
     return findings
 
 
+def check_glossary_banned_synonyms(repo_root: Path) -> list[DriftFinding]:
+    """Enforce Controlled Predicate Vocabulary banned synonyms when local meta-contract exists."""
+    rule_path = repo_root / ".agents" / "rules" / "domain-glossary-and-i18n.md"
+    if not rule_path.is_file():
+        return []
+
+    rule_text = rule_path.read_text(encoding="utf-8-sig")
+    banned: list[str] = []
+    in_controlled_table = False
+    banned_col_idx = -1
+
+    for raw_line in rule_text.splitlines():
+        line = raw_line.strip()
+        if not line.startswith("|"):
+            in_controlled_table = False
+            banned_col_idx = -1
+            continue
+
+        cols = [c.strip() for c in line.strip("|").split("|")]
+        if any("banned" in c.lower() or "запрещ" in c.lower() for c in cols):
+            in_controlled_table = True
+            for idx, col in enumerate(cols):
+                if "banned" in col.lower() or "запрещ" in col.lower():
+                    banned_col_idx = idx
+                    break
+            continue
+
+        if in_controlled_table and set("".join(cols)) <= {"-", ":", " "}:
+            continue
+
+        if in_controlled_table and banned_col_idx >= 0 and len(cols) > banned_col_idx:
+            cell = re.sub(r"\([^)]*\)", "", cols[banned_col_idx])
+            for phrase in re.findall(r"`([^`]+)`", cell):
+                cleaned = phrase.strip()
+                if cleaned:
+                    banned.append(cleaned)
+
+    banned = list(dict.fromkeys(banned))
+    if not banned:
+        return []
+
+    patterns = [
+        (phrase, re.compile(rf"(?<!\w){re.escape(phrase)}(?!\w)", re.IGNORECASE))
+        for phrase in banned
+    ]
+    findings: list[DriftFinding] = []
+    for gf in (repo_root / "GLOSSARY.md", repo_root / "docs" / "i18n" / "ru" / "GLOSSARY.md"):
+        if not gf.is_file():
+            continue
+        rel = gf.relative_to(repo_root).as_posix()
+        for line_no, raw_line in enumerate(gf.read_text(encoding="utf-8-sig").splitlines(), 1):
+            stripped = raw_line.strip()
+            if stripped.startswith("_Avoid_:") or stripped.startswith("Code:"):
+                continue
+            plain = stripped.replace("**", "")
+            for phrase, pat in patterns:
+                if pat.search(plain):
+                    findings.append(
+                        DriftFinding(
+                            category="[DOCS]",
+                            summary=f"Banned synonym '{phrase}' in '{rel}' line {line_no}",
+                            details=[f"Line {line_no}: {stripped[:120]}"],
+                            remediation=(
+                                f"Replace '{phrase}' with canonical Controlled Predicate in {rel}"
+                            ),
+                            is_critical=True,
+                        )
+                    )
+    return findings
+
+
 def check_i18n_parity(repo_root: Path, release: bool = False) -> list[DriftFinding]:
     """Verify header parity between canonical docs and translations."""
     findings: list[DriftFinding] = []
@@ -939,6 +1010,7 @@ def run_drift_inspection(
 
     # 6. GLOSSARY.md EN <-> RU Code: slot parity & AST anchor existence
     findings.extend(check_glossary_code_anchors(repo_root))
+    findings.extend(check_glossary_banned_synonyms(repo_root))
 
     # 7. Knowledge graph reachability & INS-* bridge integrity
     findings.extend(check_knowledge_graph_integrity(repo_root))
