@@ -546,6 +546,42 @@ def test_glossary_code_anchors_detects_missing_symbol(tmp_path: Path) -> None:
     assert any("Unresolved Code anchor" in f.summary and f.is_critical for f in findings)
 
 
+def test_glossary_banned_synonyms_detected(tmp_path: Path) -> None:
+    """Verify check_glossary_banned_synonyms is clean on real repo and catches violations."""
+    import sys
+
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    import scripts.drift_sentinel as sentinel
+
+    assert sentinel.check_glossary_banned_synonyms(repo_root) == []
+
+    rules_dir = tmp_path / ".agents" / "rules"
+    rules_dir.mkdir(parents=True)
+    (rules_dir / "domain-glossary-and-i18n.md").write_text(
+        "| Ось | Канонические (EN) | Канонические (RU) | Запрещённые синонимы |\n"
+        "| :--- | :--- | :--- | :--- |\n"
+        "| **Фаза** | `during a Wave` | `во время Wave` | `на время Wave` |\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "GLOSSARY.md").write_text(
+        "**TaskNode**:\nRuns **during a Wave**.\n_Avoid_: `на время Wave`\nCode: `TaskNode`\n",
+        encoding="utf-8",
+    )
+    ru_dir = tmp_path / "docs" / "i18n" / "ru"
+    ru_dir.mkdir(parents=True)
+    (ru_dir / "GLOSSARY.md").write_text(
+        "**TaskNode**:\nРаботает на время **Wave**.\nCode: `TaskNode`\n",
+        encoding="utf-8",
+    )
+
+    findings = sentinel.check_glossary_banned_synonyms(tmp_path)
+    assert len(findings) == 1
+    assert "на время Wave" in findings[0].summary
+    assert findings[0].is_critical is True
+
+
 def test_drift_sentinel_release_mode_enforces_tier2_locales(tmp_path: Path) -> None:
     """Verify Tier-2 glossary locales are skipped by default and enforced under release=True."""
     import sys

@@ -28,8 +28,8 @@ A deterministic parallel wave scheduler, isolated workspace slot provisioner, an
 | **TaskStatus** | Lifecycle state | Tracks **TaskNode** progress | Advances monotonically; resets only on escalation, rejection, or rollback |
 | **Write Surface** | File set | Files a **TaskNode** creates or modifies | Locked to **LockManifest**; expands only via **Scope Escalation** |
 | **Read Surface** | File set | Files a **TaskNode** reads or imports | Read-only |
-| **Status Tracker** | Shared **SDD Kit** artifact | Stores current **TaskStatus** per **TaskNode** | Updated by **Track Worker** (reconciled by **Monotonic Status Merger**) or **Kit Adapter** |
-| **Protected Contract** | Shared **SDD Kit** artifact | Shared design/architecture/config contract | Locked read-only; modified only on main branch in **Wave 0** or between **Wave** steps |
+| **Status Tracker** | Shared **SDD Kit** artifact | Stores current **TaskStatus** per **TaskNode** | Updated **during a Wave** by **Track Worker** (reconciled via **Monotonic Status Merger**) or **Kit Adapter** |
+| **Protected Contract** | Shared **SDD Kit** artifact | Shared design/architecture/config contract | Locked **read-only** **during a Wave**; modified only on main branch in **Wave 0** or between **Wave** steps |
 
 **SDD Kit**:
 An external specification methodology that manages a repository's roadmap, design contracts, and task artifacts in its native format.
@@ -64,19 +64,19 @@ _Avoid_: target files, touched files
 Code: `TaskNode.write_files`, `WaveTrack.exclusive_write_files` (wire: `"write_files"`)
 
 **Read Surface**:
-The set of repository files whose reading or importing is required when executing a **TaskNode**, without permission to modify them.
+The set of repository files available **read-only** for reading or importing when executing a **TaskNode**.
 _Avoid_: context files
 Code: `TaskNode.read_files` (wire: `"read_files"`)
 
 **Status Tracker**:
 A shared artifact of an external **SDD Kit** that records the current **TaskStatus** of each **TaskNode**.
-Rule: It is updated during a **Wave** by parallel **Track Worker** processes (reconciled via **Monotonic Status Merger**) or at a **Barrier Checkpoint** via the **Kit Adapter**.
+Rule: Updated **during a Wave** by parallel **Track Worker** processes (reconciled **at Barrier Checkpoint (during merge)** via **Monotonic Status Merger**) and synchronized **at Barrier Checkpoint (after merge)** or on **LIFO Wave Rollback** via the **Kit Adapter**.
 _Avoid_: status file, progress log, backlog file
 Code: `SDDAdapterProtocol.get_status_files`, `SDDAdapterProtocol.reset_tasks_status`
 
 **Protected Contract**:
-A shared artifact of an external **SDD Kit** (design, architecture, or configuration) excluded from parallel modifications during a **Wave**.
-Rule: It is updated only on the main branch outside parallel execution (in **Wave 0** or between **Wave** steps) and locked read-only for every **Track Worker** during a **Wave**.
+A shared artifact of an external **SDD Kit** that holds shared design, architecture, or configuration contracts.
+Rule: Locked **read-only** for every **Track Worker** **during a Wave**; updated only on the main branch outside parallel execution (in **Wave 0** or between **Wave** steps).
 _Avoid_: locked spec, static doc
 Code: `SDDAdapterProtocol.get_forbidden_files`, `LockManifest.forbidden_files` (wire: `"forbidden_files"`)
 
@@ -237,7 +237,7 @@ Code: `HookDecision`, `evaluate_tool_access`, `configure_claude_settings`
 
 **Scope Escalation**:
 A structured runtime protocol triggered during a **Wave** when a **Track Worker** needs to modify a file forbidden by **LockManifest**.
-Rule: During the **Wave**, the **Track Worker** halts mutation and records an expansion request; **at Barrier Checkpoint (during merge)**, the core expands the **TaskNode**'s **Write Surface** and reschedules it into a later **Wave**.
+Rule: **During a Wave**, the **Track Worker** halts mutation and records an expansion request; **at Barrier Checkpoint (before merge)**, the core expands the **TaskNode**'s **Write Surface** and reschedules it into a later **Wave**.
 _Avoid_: lock violation, barrier NACK, permission error
 Code: `record_scope_escalation`, `WorktreeManager.check_scope_escalations`, `TaskStatus.ESCALATED_DEFERRED`
 
@@ -251,8 +251,8 @@ Code: `record_scope_escalation`, `WorktreeManager.check_scope_escalations`, `Tas
 | **Checkpoint Quality Gate** | **at Barrier Checkpoint (after merge)** | Integrated main branch | Confirms health or triggers **Culprit Isolation** |
 | **Partial Barrier Merge** | **at Barrier Checkpoint (during merge)** | Any track fails audit/gate | Lands healthy **Track Branch** commits; isolates failing **WaveTrack** |
 | **Culprit Isolation** | **at Barrier Checkpoint (during merge)** | Combined **Checkpoint Quality Gate** fails | Replays candidate **Track Branch** merges sequentially to pinpoint culprit |
-| **Safety Backup Branch** | **at Barrier Checkpoint (during merge)** / rollback | Before rejecting track or **LIFO Wave Rollback** | Preserves **Track Worker** commits outside main branch |
-| **Barrier Feedback** | **at Barrier Checkpoint (after merge)** | Failing **WaveTrack** deferred | Emits failure context for next **Wave**'s **Track Context** |
+| **Safety Backup Branch** | **at Barrier Checkpoint** (before/during/after merge) / rollback | Before rejecting track or **LIFO Wave Rollback** | Preserves **Track Worker** commits outside main branch |
+| **Barrier Feedback** | **at Barrier Checkpoint** (before/during/after merge) | Failing **WaveTrack** deferred | Emits failure context for next **Wave**'s **Track Context** |
 | **Wave Abort** | **before Barrier Checkpoint** (unmerged) | Active **Wave** cancelled | Resets **Track Slot** directories; leaves main branch untouched |
 | **LIFO Wave Rollback** | **after Wave merge** (merged) | Post-merge regression in last **Wave** | Reverts main branch to pre-barrier commit in LIFO order |
 
@@ -284,7 +284,7 @@ _Avoid_: text merger, regex merger
 Code: `merge_python_additive_registry`, `is_python_registry_candidate`
 
 **Partial Barrier Merge**:
-A barrier integration mode executed **at Barrier Checkpoint (during merge)** in which healthy **Track Branch** commits land incrementally on the main branch while failing **WaveTrack** assignments are isolated and deferred without discarding healthy sibling work.
+A barrier integration mode executed **at Barrier Checkpoint (during merge)** in which healthy **Track Branch** commits land incrementally on the main branch while failing **WaveTrack** assignments are isolated and **deferred into a later Wave** without discarding healthy sibling work.
 _Avoid_: best-effort merge, cherry-pick
 Code: `PartialMergeOutcome`, `WorktreeManager.merge_wave`
 
@@ -374,7 +374,7 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 - Semantic interactions across **Impact Radius**, **Namespace Token**, or **TaskIntentVector** trigger a **Type-2 Collision** and place tasks **in different Waves** via an **undirected ConflictEdge** (including predictions by an **Intent Collision Classifier**).
 - A **WavePlan** partitions 100% of unfinished **TaskNode** units into ordered **Wave** steps preceded by **Wave 0**.
 - Each **Wave** contains mutually conflict-free **WaveTrack** assignments, and each **WaveTrack** binds to one persistent **Track Slot**, one **Track Branch**, one **Track Worker**, one **Track Context**, and one **LockManifest** enforced by **Scope Guard**.
-- A **Scope Escalation** recorded during a **Wave** is resolved **at Barrier Checkpoint (during merge)**, expanding the **TaskNode**'s **Write Surface** and rescheduling it into a later **Wave**; a failed **Barrier Checkpoint** isolates the culprit via **Partial Barrier Merge** and **Culprit Isolation**, preserves its work on a **Safety Backup Branch**, and passes **Barrier Feedback** into the next **Wave**'s **Track Context**.
+- A **Scope Escalation** recorded **during a Wave** is resolved **at Barrier Checkpoint (before merge)**, expanding the **TaskNode**'s **Write Surface** and rescheduling it into a later **Wave**; a failed **Barrier Checkpoint** isolates the culprit via **Partial Barrier Merge** and **Culprit Isolation**, preserves its work on a **Safety Backup Branch**, and passes **Barrier Feedback** into the next **Wave**'s **Track Context**.
 - A **Wave** ends at a **Barrier Checkpoint** running **Pre-Merge AST Diff Gate** and recording a **Run Manifest** (before merge), running **Monotonic Status Merger** and **AST Registry Merger** (during merge), and running **Checkpoint Quality Gate** (after merge) before resetting **Track Slot** directories.
 - Executed **before Barrier Checkpoint**, **Wave Abort** cancels an *unmerged* **Wave**; executed **after Wave merge**, **LIFO Wave Rollback** reverts the most recently *merged* **Wave**.
 - **TaskStructuralSignals** flow outward to external routing systems, **Routing Override** flows inward to supersede **EffortTier** for **Track Worker** launches, and **Run Manifest** flows outward to external observability systems.
@@ -389,7 +389,7 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 > **Domain expert:** "The core detects both, activates only the **SDD Kit** with unfinished **TaskNode** units, and warns about coexistence. Its **Kit Adapter** loads the tasks, and **Symbol Linking** resolves those class names into the empty **Write Surface**."
 >
 > **Dev:** "Wait—what if a **TaskNode** already has an explicit **Write Surface**, and its text also mentions a core data model class from a **Spine File**?"
-> **Domain expert:** "Because its **Write Surface** is already populated, **Symbol Linking** places that indirectly referenced **Spine File** into **Impact Radius** instead of **Write Surface**, avoiding a false **ConflictEdge**. And remember: while the **Status Tracker** is reconciled per **SDD Kit**, the **Epic**'s **Protected Contract** stays locked read-only throughout the **Wave**."
+> **Domain expert:** "Because its **Write Surface** is already populated, **Symbol Linking** places that indirectly referenced **Spine File** into **Impact Radius** instead of **Write Surface**, avoiding a false **ConflictEdge**. And remember: while the **Status Tracker** is reconciled per **SDD Kit**, the **Epic**'s **Protected Contract** stays locked **read-only** **during a Wave**."
 
 ### 2. Planning collisions without file overlap
 
@@ -405,7 +405,7 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 > **Domain expert:** "**Scope Guard** blocks the write immediately based on **LockManifest**. Instead of forcing a conflict, the **Track Worker** triggers a **Scope Escalation** and stops mutating that file."
 >
 > **Dev:** "Does that ruin the rest of the **Wave**?"
-> **Domain expert:** "Not at all. **At Barrier Checkpoint (during merge)**, the healthy sibling tracks merge normally. The core adds that utility file to the escalated **TaskNode**'s **Write Surface** and automatically reschedules it into the next **Wave** of the **WavePlan**."
+> **Domain expert:** "Not at all. **At Barrier Checkpoint (before merge)**, the core adds that utility file to the escalated **TaskNode**'s **Write Surface** and automatically reschedules it into the next **Wave** of the **WavePlan**; healthy sibling tracks then merge normally."
 
 ### 4. Partial barrier merge, recovery, and rollback
 
@@ -432,6 +432,6 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 - **"Blast radius" vs `Impact Radius` vs `LockManifest` (resolved):** Previously overloaded for both call-graph propagation and write-lock enforcement. Resolved: **Impact Radius** is the semantic call/import neighborhood around a **Write Surface**; **LockManifest** (enforced by **Scope Guard**) is the write-access perimeter inside a **Track Slot**.
 - **`Spine File` vs `Spine Bucket` vs `Standard Module` vs `Additive Registry` (resolved):** **Spine File** and **Spine Bucket** both place tasks **in different Waves in a fixed order** via a **directed ConflictEdge** (one file vs. one sequentially numbered directory); **Standard Module** places tasks **in different Waves** via an **undirected ConflictEdge** unless **Intra-File Function Isolation** holds; **Additive Registry** allows tasks **in the same Wave** via **AST Registry Merger**.
 - **`Type-1 Collision` vs `Type-2 Collision` (resolved):** **Type-1 Collision** is a textual merge conflict from sharing a **Standard Module** in **Write Surface** without **Intra-File Function Isolation**; **Type-2 Collision** merges cleanly with zero textual markers yet breaks semantics across Classes A–H (**Impact Radius**, **Spine Bucket**, **Namespace Token**, **Pre-Merge AST Diff Gate**, and **Intent Collision Classifier**).
-- **`Scope Escalation` vs `Barrier Feedback` (resolved):** **Scope Escalation** is initiated *by a **Track Worker** during a **Wave*** when blocked by **LockManifest** and resolved **at Barrier Checkpoint (during merge)**; **Barrier Feedback** is emitted *by the core **at Barrier Checkpoint (after merge)*** when merge, **Pre-Merge AST Diff Gate**, or **Checkpoint Quality Gate** checks fail.
+- **`Scope Escalation` vs `Barrier Feedback` (resolved):** **Scope Escalation** is initiated *by a **Track Worker** **during a Wave*** when blocked by **LockManifest** and resolved **at Barrier Checkpoint (before merge)**; **Barrier Feedback** is emitted *by the core at **Barrier Checkpoint*** (before/during/after merge) whenever **Pre-Merge AST Diff Gate**, merge, or **Checkpoint Quality Gate** checks reject a track.
 - **`Wave Abort` vs `LIFO Wave Rollback` (resolved):** **Wave Abort** runs **before Barrier Checkpoint** to cancel an *unmerged* **Wave** inside **Track Slot** directories without touching the main branch; **LIFO Wave Rollback** runs **after Wave merge** to transactionally revert the most recently *merged* **Wave** on the main branch with a **Safety Backup Branch** and **TaskStatus** reset.
 - **`EffortTier` vs `Routing Override` and external factory systems (resolved):** Specific external routing or observability products belong to separate bounded contexts outside this glossary. This domain owns only its narrow-waist ports (**TaskStructuralSignals**, **Routing Override**, **Run Manifest**) and retains **EffortTier** strictly as a coarse default fallback.
