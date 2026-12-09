@@ -638,3 +638,155 @@ def test_merge_wave_transactional_auto_rollback_on_real_gate_failure(
     ).stdout.strip()
     assert post_fail_head == pre_head
     assert (tmp_path / "src" / "target.py").read_text(encoding="utf-8") == "orig = 1\n"
+
+
+def test_cli_prepare_skips_epic_context_gate_for_bmad_v7_stories_yaml_and_tickets(
+    tmp_path: Path,
+) -> None:
+    """BMAD v7 (tickets.toml), stories.yaml, and tickets/ must not fail on missing epic contexts."""
+    wave = Wave(
+        wave_number=1,
+        tracks=[WaveTrack(track_id="track-a", task_ids=["11-1"], effort=EffortTier.LOW)],
+    )
+
+    # 1. BMAD v7 native initiative (tickets.toml) without epic-*-context.md
+    repo_v7 = tmp_path / "bmad_v7"
+    repo_v7.mkdir()
+    _init_git_repo(repo_v7)
+    (repo_v7 / "_bmad" / "custom").mkdir(parents=True)
+    (repo_v7 / "_bmad" / "custom" / "config.toml").write_text(
+        '[core]\noutput_folder = "_bmad-output"\n', encoding="utf-8"
+    )
+    (repo_v7 / "_bmad" / "custom" / "config.user.toml").write_text(
+        '[core]\nactive_initiative = "initiative-core"\n', encoding="utf-8"
+    )
+    epic_tickets = (
+        repo_v7 / "_bmad-output" / "initiative-core" / "tickets" / "epic-11" / "tickets"
+    )
+    epic_tickets.mkdir(parents=True)
+    (repo_v7 / "_bmad-output" / "initiative-core" / "tickets" / "tickets.toml").write_text(
+        '[[tickets]]\nid = "11"\ntitle = "Core Epic"\ntype = "epic"\n', encoding="utf-8"
+    )
+    (epic_tickets / "tickets.toml").write_text(
+        '[[tickets]]\nid = "11-1"\ntitle = "Core Story"\ntype = "story"\nfiles = ["src/a.py"]\n',
+        encoding="utf-8",
+    )
+    (repo_v7 / "src").mkdir()
+    (repo_v7 / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo_v7, check=True)
+    subprocess.run(["git", "commit", "-m", "init v7"], cwd=repo_v7, check=True)
+
+    adapter_v7 = BMADAdapter(repo_v7)
+    assert adapter_v7.check_preflight_context_gate(wave) == []
+    assert adapter_v7.check_wave_zero_blockers(wave) == []
+    assert main(["prepare", "--repo", str(repo_v7), "--wave", "1", "--dry-run"]) == 0
+
+    # 2. stories.yaml without sprint-status.yaml or epic-*-context.md
+    repo_stories = tmp_path / "bmad_stories"
+    repo_stories.mkdir()
+    _init_git_repo(repo_stories)
+    stories_impl = repo_stories / "_bmad-output" / "implementation-artifacts"
+    stories_impl.mkdir(parents=True)
+    (stories_impl / "stories.yaml").write_text(
+        "stories:\n  11-1:\n    status: ready-for-dev\n    title: A\n    files: [src/a.py]\n",
+        encoding="utf-8",
+    )
+    (repo_stories / "src").mkdir()
+    (repo_stories / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo_stories, check=True)
+    subprocess.run(["git", "commit", "-m", "init stories"], cwd=repo_stories, check=True)
+
+    adapter_stories = BMADAdapter(repo_stories)
+    assert adapter_stories.check_preflight_context_gate(wave) == []
+    assert adapter_stories.check_wave_zero_blockers(wave) == []
+    assert main(["prepare", "--repo", str(repo_stories), "--wave", "1", "--dry-run"]) == 0
+
+    # 3. tickets/ (bmad-loop) without sprint-status.yaml or epic-*-context.md
+    repo_tickets = tmp_path / "bmad_tickets"
+    repo_tickets.mkdir()
+    _init_git_repo(repo_tickets)
+    (repo_tickets / "bmad-loop.toml").write_text(
+        '[stories]\nsource = "tickets"\n', encoding="utf-8"
+    )
+    (repo_tickets / "tickets").mkdir()
+    (repo_tickets / "tickets" / "11-1.md").write_text(
+        "---\nid: 11-1\ntitle: Ticket A\nstatus: ready-for-dev\nfiles:\n  - src/a.py\n---\n# A\n",
+        encoding="utf-8",
+    )
+    (repo_tickets / "src").mkdir()
+    (repo_tickets / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo_tickets, check=True)
+    subprocess.run(["git", "commit", "-m", "init tickets"], cwd=repo_tickets, check=True)
+
+    adapter_tickets = BMADAdapter(repo_tickets)
+    assert adapter_tickets.check_preflight_context_gate(wave) == []
+    assert adapter_tickets.check_wave_zero_blockers(wave) == []
+    assert main(["prepare", "--repo", str(repo_tickets), "--wave", "1", "--dry-run"]) == 0
+
+    # 4. Classic BMAD v6 (sprint-status.yaml without v7 initiative) still blocks
+    repo_v6 = tmp_path / "bmad_v6"
+    repo_v6.mkdir()
+    _init_git_repo(repo_v6)
+    v6_impl = repo_v6 / "_bmad-output" / "implementation-artifacts"
+    v6_impl.mkdir(parents=True)
+    (v6_impl / "sprint-status.yaml").write_text(
+        "development_status:\n  11-1-auth: ready-for-dev\n", encoding="utf-8"
+    )
+    (repo_v6 / "src").mkdir()
+    (repo_v6 / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo_v6, check=True)
+    subprocess.run(["git", "commit", "-m", "init v6"], cwd=repo_v6, check=True)
+
+    adapter_v6 = BMADAdapter(repo_v6)
+    assert adapter_v6.check_preflight_context_gate(wave) == [
+        "_bmad-output/planning-artifacts/epic-11-context.md"
+    ]
+    assert main(["prepare", "--repo", str(repo_v6), "--wave", "1", "--dry-run"]) == 1
+
+
+def test_bmad_get_forbidden_files_protects_existing_project_context_and_epics(
+    tmp_path: Path,
+) -> None:
+    """BMADAdapter.get_forbidden_files locks project-context.md and epics.md only when present."""
+    (tmp_path / "_bmad" / "custom").mkdir(parents=True)
+    (tmp_path / "_bmad" / "custom" / "config.toml").write_text(
+        '[core]\noutput_folder = "_bmad-output"\n', encoding="utf-8"
+    )
+    (tmp_path / "_bmad" / "custom" / "config.user.toml").write_text(
+        '[core]\nactive_initiative = "initiative-core"\n', encoding="utf-8"
+    )
+    init_dir = tmp_path / "_bmad-output" / "initiative-core"
+    (init_dir / "tickets").mkdir(parents=True)
+    (init_dir / "tickets" / "tickets.toml").write_text(
+        '[[tickets]]\nid = "1"\ntitle = "Init"\ntype = "story"\n', encoding="utf-8"
+    )
+
+    track = WaveTrack(track_id="track-a", task_ids=["1"], effort=EffortTier.LOW)
+    wave = Wave(wave_number=1, tracks=[track])
+    adapter = BMADAdapter(tmp_path)
+
+    # 1. No phantom entries when project-context.md and epics.md do not exist
+    initial_forbidden = adapter.get_forbidden_files(wave, track)
+    assert not any(p.endswith("project-context.md") for p in initial_forbidden)
+    assert not any(p.endswith("epics.md") for p in initial_forbidden)
+
+    # 2. Create project-context.md and epics.md in canonical BMAD locations
+    plan_dir = tmp_path / "_bmad-output" / "planning-artifacts"
+    plan_dir.mkdir(parents=True)
+    (tmp_path / "project-context.md").write_text("# Root Project Context\n", encoding="utf-8")
+    (tmp_path / "_bmad-output" / "project-context.md").write_text(
+        "# Out Context\n", encoding="utf-8"
+    )
+    (plan_dir / "project-context.md").write_text("# Plan Context\n", encoding="utf-8")
+    (init_dir / "project-context.md").write_text("# Init Context\n", encoding="utf-8")
+    (plan_dir / "epics.md").write_text("## Epic 1\n", encoding="utf-8")
+    (init_dir / "epics.md").write_text("## Init Epic 1\n", encoding="utf-8")
+
+    forbidden = adapter.get_forbidden_files(wave, track)
+    assert "project-context.md" in forbidden
+    assert "_bmad-output/project-context.md" in forbidden
+    assert "_bmad-output/planning-artifacts/project-context.md" in forbidden
+    assert "_bmad-output/initiative-core/project-context.md" in forbidden
+    assert "_bmad-output/planning-artifacts/epics.md" in forbidden
+    assert "_bmad-output/initiative-core/epics.md" in forbidden
+    assert "_bmad-output/implementation-artifacts/epics.md" not in forbidden

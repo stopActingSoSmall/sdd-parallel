@@ -225,6 +225,10 @@ class BMADAdapter:
         """Return True if a valid BMAD v7 initiative directory with tickets.toml exists."""
         return self._find_bmad_v7_initiative_dir() is not None
 
+    def _requires_legacy_epic_contexts(self) -> bool:
+        """Return True only when classic BMAD v6 sprint-status.yaml is used without v7."""
+        return self.sprint_status_path.is_file() and not self._has_bmad_v7_initiative()
+
     def _find_ticket_files(self) -> list[Path]:
         """Find markdown ticket/issue files in tickets/, stories/, or .scratch/."""
         candidates: list[Path] = []
@@ -341,16 +345,14 @@ class BMADAdapter:
                         "Complete and commit it in Wave 0."
                     )
 
-        if wave is not None:
-            # In BMAD v7 native initiative tree, pre-compiled epic contexts are obsolete
-            if not self._has_bmad_v7_initiative():
-                missing_contexts = self.check_epic_contexts(wave)
-                for ctx_path in missing_contexts:
-                    blockers.append(
-                        f"Missing pre-compiled epic context: '{ctx_path}'. "
-                        "Compile it on master before spawning parallel tracks "
-                        "to prevent fatal add/add git merge conflicts."
-                    )
+        if wave is not None and self._requires_legacy_epic_contexts():
+            missing_contexts = self.check_epic_contexts(wave)
+            for ctx_path in missing_contexts:
+                blockers.append(
+                    f"Missing pre-compiled epic context: '{ctx_path}'. "
+                    "Compile it on master before spawning parallel tracks "
+                    "to prevent fatal add/add git merge conflicts."
+                )
 
         # Check deferred-work.md gate directives
         init_dir = self._find_bmad_v7_initiative_dir()
@@ -1551,6 +1553,38 @@ class BMADAdapter:
                         forbidden.setdefault(rel, toml_reason)
                     except ValueError:
                         pass
+        contract_reason = (
+            "Shared BMAD project/planning contract is immutable during parallel wave execution"
+        )
+        project_ctx_dirs: list[Path] = [
+            self.repo_root,
+            self.plan_dir,
+            self.repo_root / "_bmad-output",
+            out_folder,
+        ]
+        if init_dir is not None:
+            project_ctx_dirs.append(init_dir)
+        for cand_dir in project_ctx_dirs:
+            cand = cand_dir / "project-context.md"
+            if cand.is_file():
+                try:
+                    rel = cand.resolve().relative_to(self.repo_root).as_posix()
+                    forbidden.setdefault(rel, contract_reason)
+                except ValueError:
+                    pass
+
+        epics_dirs: list[Path] = [self.plan_dir, self.impl_dir]
+        if init_dir is not None:
+            epics_dirs.append(init_dir)
+        for cand_dir in epics_dirs:
+            cand = cand_dir / "epics.md"
+            if cand.is_file():
+                try:
+                    rel = cand.resolve().relative_to(self.repo_root).as_posix()
+                    forbidden.setdefault(rel, contract_reason)
+                except ValueError:
+                    pass
+
         for search_dir in (self.plan_dir, self.impl_dir):
             if search_dir.is_dir():
                 for ctx_path in sorted(search_dir.glob("epic-*-context.md")):
@@ -1571,7 +1605,9 @@ class BMADAdapter:
         return {}
 
     def check_preflight_context_gate(self, wave: Wave) -> list[str]:
-        """Check for missing epic context files before wave execution."""
+        """Check for missing epic context files before wave execution (classic BMAD v6 only)."""
+        if not self._requires_legacy_epic_contexts():
+            return []
         return self.check_epic_contexts(wave)
 
     def prepare_worktree_overlay(self, worktree_path: Path, track: WaveTrack) -> list[str]:

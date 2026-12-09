@@ -2097,3 +2097,47 @@ def test_get_adapter_auto_fails_closed_on_multiple_active_kits(tmp_path: Path) -
     assert isinstance(adapter, SpecKitAdapter)
 
 
+def test_spec_kit_get_forbidden_files_protects_research_quickstart_and_contracts(
+    tmp_path: Path,
+) -> None:
+    """SpecKitAdapter.get_forbidden_files locks research.md, quickstart.md, and contracts/**."""
+    feat_root = tmp_path / "specs" / "001-billing"
+    (feat_root / "contracts" / "v1").mkdir(parents=True)
+    for fname in (
+        "spec.md",
+        "plan.md",
+        "data-model.md",
+        "research.md",
+        "quickstart.md",
+        "tasks.md",
+    ):
+        (feat_root / fname).write_text(f"# {fname}\n", encoding="utf-8")
+    (feat_root / "contracts" / "openapi.yaml").write_text("openapi: 3.1.0\n", encoding="utf-8")
+    (feat_root / "contracts" / "v1" / "billing.proto").write_text(
+        'syntax = "proto3";\n', encoding="utf-8"
+    )
+
+    legacy_feat = tmp_path / ".specify" / "specs" / "002-legacy"
+    legacy_feat.mkdir(parents=True)
+    (legacy_feat / "spec.md").write_text("# Legacy Spec\n", encoding="utf-8")
+    (legacy_feat / "tasks.md").write_text("- [ ] T001 Legacy\n", encoding="utf-8")
+
+    track = WaveTrack(track_id="track-a", task_ids=["T001"], effort=EffortTier.LOW)
+    wave = Wave(wave_number=1, tracks=[track])
+    adapter = SpecKitAdapter(tmp_path)
+
+    forbidden = adapter.get_forbidden_files(wave, track)
+    assert "specs/001-billing/spec.md" in forbidden
+    assert "specs/001-billing/plan.md" in forbidden
+    assert "specs/001-billing/data-model.md" in forbidden
+    assert "specs/001-billing/research.md" in forbidden
+    assert "specs/001-billing/quickstart.md" in forbidden
+    assert "specs/001-billing/contracts/openapi.yaml" in forbidden
+    assert "specs/001-billing/contracts/v1/billing.proto" in forbidden
+    assert "specs/001-billing/tasks.md" not in forbidden
+
+    assert ".specify/specs/002-legacy/spec.md" in forbidden
+    assert ".specify/specs/002-legacy/research.md" not in forbidden
+    assert ".specify/specs/002-legacy/quickstart.md" not in forbidden
+
+
