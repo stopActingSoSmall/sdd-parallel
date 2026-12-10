@@ -311,7 +311,7 @@ Code: `WorktreeManager.abort_wave`, `WorktreeRollbackManager.abort_wave`
 
 **LIFO Wave Rollback**:
 Постбарьерная операция транзакционного отката последней *уже слитой* **Wave**, выполняемая **после слияния Wave** строго в порядке «последняя вошла — первой вышла» (Last-In-First-Out).
-Rule: Сохраняет **Safety Backup Branch**, возвращает главную ветку к добарьерному коммиту и восстанавливает **TaskStatus** через **Kit Adapter**.
+Rule: Сохраняет **Safety Backup Branch**, возвращает главную ветку к добарьерному коммиту и сбрасывает **TaskStatus** через **Kit Adapter**.
 _Avoid_: git revert, wave abort
 Code: `LIFORollbackViolationError`, `WorktreeRollbackManager.rollback_wave`
 
