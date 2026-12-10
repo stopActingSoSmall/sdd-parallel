@@ -20,6 +20,7 @@ from sdd_parallel.harnesses import (
 from sdd_parallel.models import EffortTier, TaskNode
 from sdd_parallel.plugin_installer import (
     configure_claude_settings,
+    ensure_claude_folder_trust,
     install_plugin,
     sanitize_antigravity_settings_hooks,
 )
@@ -367,8 +368,11 @@ def test_resources_skill_uses_openspec_apply_v2() -> None:
     assert "/opsx:apply" not in content
 
 
-def test_harnesses_registry_launch_and_provision(tmp_path: Path) -> None:
+def test_harnesses_registry_launch_and_provision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Verify HARNESS_REGISTRY centralizes launch building, worktree provisioning, and Gate T3."""
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     assert set(HARNESS_REGISTRY) == {"antigravity", "claude-code", "codex"}
     assert get_harness_spec("  CLAUDE-CODE ").harness_id == "claude-code"
 
@@ -448,5 +452,68 @@ def test_build_guard_hook_command_does_not_resolve_symlinks(
     cmd = _build_guard_hook_command()
     expected = f"{venv_python.as_posix()} -X utf8 -m sdd_parallel.hooks.blast_radius_guard"
     assert cmd == expected
+
+
+def test_claude_env_disables_account_dialog(tmp_path: Path) -> None:
+    """Verify Claude Code launch env sets CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1."""
+    _, env = build_harness_launch(
+        "claude-code",
+        prompt="run",
+        model=None,
+        effort=EffortTier.MEDIUM,
+        worktree_path=tmp_path,
+    )
+    assert env["CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"] == "1"
+
+
+def test_ensure_claude_folder_trust_idempotent_and_safe(tmp_path: Path) -> None:
+    """Verify ensure_claude_folder_trust updates ~/.claude.json safely and idempotently."""
+    wt = tmp_path / "wt-track-1"
+    wt.mkdir()
+    wt_posix = wt.resolve().as_posix()
+    config_file = tmp_path / ".claude.json"
+    config_file.write_text(
+        json.dumps(
+            {
+                "numStartups": 5,
+                "projects": {
+                    "/other/repo": {"hasTrustDialogAccepted": True},
+                    wt_posix: {"allowedTools": ["Read"]},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    ensure_claude_folder_trust(wt, claude_config_path=config_file)
+    data = json.loads(config_file.read_text(encoding="utf-8"))
+    assert data["numStartups"] == 5
+    assert data["projects"]["/other/repo"] == {"hasTrustDialogAccepted": True}
+    assert data["projects"][wt_posix]["allowedTools"] == ["Read"]
+    assert data["projects"][wt_posix]["hasTrustDialogAccepted"] is True
+
+    # Idempotent second call
+    ensure_claude_folder_trust(wt, claude_config_path=config_file)
+    data_second = json.loads(config_file.read_text(encoding="utf-8"))
+    assert data_second == data
+
+    # Refuses to clobber malformed JSON
+    bad_file = tmp_path / ".claude.bad.json"
+    bad_file.write_text("{not valid json", encoding="utf-8")
+    ensure_claude_folder_trust(wt, claude_config_path=bad_file)
+    assert bad_file.read_text(encoding="utf-8") == "{not valid json"
+
+
+def test_configure_claude_settings_allows_bash_mv_without_duplicates(tmp_path: Path) -> None:
+    """Verify configure_claude_settings merges Bash(mv *) into permissions.allow idempotently."""
+    slot_dir = tmp_path / "slot"
+    slot_dir.mkdir()
+    settings_file = configure_claude_settings(slot_dir)
+    configure_claude_settings(slot_dir)
+    data = json.loads(settings_file.read_text(encoding="utf-8"))
+    allow = data["permissions"]["allow"]
+    assert allow.count("Bash(mv *)") == 1
+    assert data["sandbox"] == {"autoAllowBashIfSandboxed": True}
+
 
 

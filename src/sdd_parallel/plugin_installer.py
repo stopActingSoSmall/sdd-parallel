@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
 from sdd_parallel import __version__
+
+logger = logging.getLogger(__name__)
 
 
 def _build_guard_hook_command() -> str:
@@ -189,10 +193,16 @@ def configure_claude_settings(target_dir: Path) -> Path:
         perms["blockWritesOutsideWorkingDirectories"] = True
         perms["denyInsteadOfPrompting"] = True
     else:
-        data["permissions"] = {
+        perms = {
             "blockWritesOutsideWorkingDirectories": True,
             "denyInsteadOfPrompting": True,
         }
+        data["permissions"] = perms
+    existing_allow = perms.get("allow")
+    allow_list: list[Any] = list(existing_allow) if isinstance(existing_allow, list) else []
+    if "Bash(mv *)" not in allow_list:
+        allow_list.append("Bash(mv *)")
+    perms["allow"] = allow_list
     sandbox = data.setdefault("sandbox", {})
     if isinstance(sandbox, dict):
         sandbox["autoAllowBashIfSandboxed"] = True
@@ -239,6 +249,60 @@ def configure_claude_settings(target_dir: Path) -> Path:
         encoding="utf-8",
     )
     return settings_file
+
+
+def ensure_claude_folder_trust(
+    worktree_path: Path,
+    claude_config_path: Path | None = None,
+) -> None:
+    """Idempotently record folder trust for a worktree in Claude Code's ~/.claude.json."""
+    config_path = claude_config_path or (Path.home() / ".claude.json")
+    data: dict[str, Any] = {}
+    if config_path.exists():
+        try:
+            loaded = json.loads(config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning("Failed to parse Claude config %s: %s", config_path, exc)
+            return
+        if not isinstance(loaded, dict):
+            logger.warning(
+                "Claude config %s root must be a JSON object; skipping folder trust update.",
+                config_path,
+            )
+            return
+        data = loaded
+
+    projects = data.setdefault("projects", {})
+    if not isinstance(projects, dict):
+        logger.warning(
+            "Claude config %s 'projects' must be a JSON object; skipping folder trust update.",
+            config_path,
+        )
+        return
+
+    project_key = worktree_path.resolve().as_posix()
+    existing_entry = projects.get(project_key)
+    entry: dict[str, Any] = dict(existing_entry) if isinstance(existing_entry, dict) else {}
+    entry["hasTrustDialogAccepted"] = True
+    projects[project_key] = entry
+
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{config_path.name}.",
+        suffix=".tmp",
+        dir=str(config_path.parent),
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(tmp_name, config_path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def default_spec_kit_commands() -> list[str]:
