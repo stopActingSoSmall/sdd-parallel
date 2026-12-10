@@ -22,7 +22,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +53,10 @@ _CR_CHECKED_TRIGGER_RE = re.compile(
 )
 _CR_MENTION_TRIGGER_RE = re.compile(
     r"@coderabbitai\s+(?:full\s+)?review\b",
+    re.IGNORECASE,
+)
+_CR_RATE_LIMIT_MINUTES_RE = re.compile(
+    r"Next included review available in\s+(\d+)\s+(minute|minutes|hour|hours|second|seconds)",
     re.IGNORECASE,
 )
 
@@ -1209,6 +1213,157 @@ def trigger_coderabbit_review(
         }
 
 
+def check_coderabbit_quota(
+    client: GitHubPRClient,
+    *,
+    window_minutes: int = 60,
+    star_threshold: int = 10,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Check whether CodeRabbit OSS review quota is available based on stars & recent PRs."""
+    current_dt = now or datetime.now(UTC)
+    stargazers_count: int | None = None
+    try:
+        repo_meta = client._rest("GET", f"/repos/{client.owner}/{client.repo}")
+        if isinstance(repo_meta, dict) and repo_meta.get("stargazers_count") is not None:
+            stargazers_count = int(repo_meta["stargazers_count"])
+    except Exception:
+        stargazers_count = None
+
+    if stargazers_count is not None and stargazers_count >= star_threshold:
+        return {
+            "quota_available": True,
+            "reason": "stars_threshold_met",
+            "stargazers_count": stargazers_count,
+            "star_threshold": star_threshold,
+            "retry_after_seconds": 0,
+            "next_available_at": None,
+        }
+
+    try:
+        pulls = client._rest(
+            "GET",
+            f"/repos/{client.owner}/{client.repo}/pulls"
+            "?state=all&sort=updated&direction=desc&per_page=5",
+        )
+        if not isinstance(pulls, list):
+            pulls = []
+
+        window_delta = timedelta(minutes=max(window_minutes, 1))
+        best_reset_dt: datetime | None = None
+        best_reason = "window_clear"
+        source_pr: int | None = None
+
+        for pr in pulls:
+            if not isinstance(pr, dict):
+                continue
+            pr_num = pr.get("number")
+            if pr_num is None:
+                continue
+            pr_updated = _parse_iso_timestamp(str(pr.get("updated_at") or ""))
+            if pr_updated is not None and (current_dt - pr_updated) > window_delta:
+                continue
+
+            # 1. Exact rate-limit reset marker from CodeRabbit comment
+            comments = client.list_issue_comments(int(pr_num))
+            for c in reversed(comments):
+                login = str((c.get("user") or {}).get("login", "")).lower()
+                if login not in CODERABBIT_LOGINS:
+                    continue
+                body = str(c.get("body") or "")
+                if (
+                    "rate limited by coderabbit.ai" not in body.lower()
+                    and "review limit reached" not in body.lower()
+                ):
+                    continue
+                m = _CR_RATE_LIMIT_MINUTES_RE.search(body)
+                c_dt = _parse_iso_timestamp(
+                    str(c.get("updated_at") or c.get("created_at") or "")
+                )
+                if m and c_dt is not None:
+                    amount = int(m.group(1))
+                    unit = m.group(2).lower()
+                    if unit.startswith("hour"):
+                        wait_td = timedelta(hours=amount)
+                    elif unit.startswith("second"):
+                        wait_td = timedelta(seconds=amount)
+                    else:
+                        wait_td = timedelta(minutes=amount)
+                    reset_dt = c_dt + wait_td
+                    if reset_dt > current_dt and (
+                        best_reset_dt is None or reset_dt > best_reset_dt
+                    ):
+                        best_reset_dt = reset_dt
+                        best_reason = "rate_limit_comment"
+                        source_pr = int(pr_num)
+                break
+
+            # 2. Rolling window from executed (non-skipped) CodeRabbit check-runs
+            head_sha = str((pr.get("head") or {}).get("sha") or "")
+            if head_sha:
+                runs = client._fetch_all_check_runs(head_sha)
+                for run in runs:
+                    name = str(run.get("name") or "").lower()
+                    app_slug = str((run.get("app") or {}).get("slug") or "").lower()
+                    if "coderabbit" not in name and "coderabbit" not in app_slug:
+                        continue
+                    conclusion = str(run.get("conclusion") or "").lower()
+                    status = str(run.get("status") or "").lower()
+                    if conclusion == "skipped":
+                        continue
+                    if status not in {"queued", "in_progress", "completed"}:
+                        continue
+                    run_dt = _parse_iso_timestamp(
+                        str(run.get("started_at") or run.get("completed_at") or "")
+                    )
+                    if run_dt is not None:
+                        reset_dt = run_dt + window_delta
+                        if reset_dt > current_dt and (
+                            best_reset_dt is None or reset_dt > best_reset_dt
+                        ):
+                            best_reset_dt = reset_dt
+                            best_reason = "rolling_window_active"
+                            source_pr = int(pr_num)
+
+        if best_reset_dt is not None and best_reset_dt > current_dt:
+            retry_sec = int((best_reset_dt - current_dt).total_seconds())
+            return {
+                "quota_available": False,
+                "reason": best_reason,
+                "stargazers_count": stargazers_count,
+                "star_threshold": star_threshold,
+                "window_minutes": window_minutes,
+                "retry_after_seconds": max(retry_sec, 1),
+                "retry_after_minutes": max((retry_sec + 59) // 60, 1),
+                "next_available_at": best_reset_dt.astimezone(UTC).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"
+                ),
+                "source_pr": source_pr,
+            }
+
+        return {
+            "quota_available": True,
+            "reason": "window_clear",
+            "stargazers_count": stargazers_count,
+            "star_threshold": star_threshold,
+            "window_minutes": window_minutes,
+            "retry_after_seconds": 0,
+            "retry_after_minutes": 0,
+            "next_available_at": None,
+            "source_pr": None,
+        }
+    except Exception as exc:
+        return {
+            "quota_available": True,
+            "reason": "warning",
+            "warning": f"CodeRabbit quota check degraded gracefully: {exc}",
+            "stargazers_count": stargazers_count,
+            "star_threshold": star_threshold,
+            "retry_after_seconds": 0,
+            "next_available_at": None,
+        }
+
+
 def _inject_audit_lens_yaml(yaml_text: str, spec: ClusterSpec) -> str:
     """Create a cluster-focused `.coderabbit.yaml` variant for Draft audit PRs."""
     # Enable draft review and force single-commit pause to protect Fair Usage
@@ -1624,6 +1779,28 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         help="Seconds to wait for coderabbitai[bot] summary comment before fallback mention",
     )
 
+    p_quota = sub.add_parser(
+        "check-quota",
+        help="Check CodeRabbit OSS review quota availability before pushing",
+    )
+    p_quota.add_argument(
+        "--window",
+        type=int,
+        default=60,
+        help="Rolling window in minutes for OSS review quota (default: 60)",
+    )
+    p_quota.add_argument(
+        "--star-threshold",
+        type=int,
+        default=10,
+        help="Repo star count above which <10-star OSS limits are bypassed (default: 10)",
+    )
+    p_quota.add_argument(
+        "--fail-on-exhausted",
+        action="store_true",
+        help="Exit with code 2 when quota_available is false",
+    )
+
     p_merge = sub.add_parser("auto-merge", help="Squash-merge verified green PR and sync master")
     p_merge.add_argument("--pr", type=int, default=None, help="PR number")
     p_merge.add_argument("--branch", type=str, default=None, help="Head branch")
@@ -1745,6 +1922,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         res["pr_number"] = pr_num
         print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == "check-quota":
+        res = check_coderabbit_quota(
+            client,
+            window_minutes=args.window,
+            star_threshold=args.star_threshold,
+        )
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        if args.fail_on_exhausted and not res.get("quota_available", True):
+            return 2
         return 0
 
     if args.command == "status":

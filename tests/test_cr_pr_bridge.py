@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -581,3 +582,143 @@ def test_trigger_review_skips_when_checkbox_already_checked(
     assert res["status"] == "already_triggered"
     assert res["comment_id"] == 9005
     assert not any(c[0] in {"PATCH", "POST"} for c in calls)
+
+
+def test_check_quota_bypasses_when_repo_has_10_or_more_stars(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+
+    def fake_rest(
+        method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> Any:
+        if method == "GET" and path == "/repos/owner/repo":
+            return {"stargazers_count": 10}
+        raise AssertionError(f"Should not query PRs once >=10 stars: {path}")
+
+    monkeypatch.setattr(client, "_rest", fake_rest)
+
+    res = cr_pr_bridge.check_coderabbit_quota(client)
+    assert res["quota_available"] is True
+    assert res["reason"] == "stars_threshold_met"
+    assert res["stargazers_count"] == 10
+
+
+def test_check_quota_detects_rate_limit_comment_reset_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+    now = datetime(2026, 12, 10, 10, 0, 0, tzinfo=UTC)
+
+    def fake_rest(
+        method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> Any:
+        if path == "/repos/owner/repo":
+            return {"stargazers_count": 3}
+        if "/pulls?" in path:
+            return [
+                {
+                    "number": 76,
+                    "updated_at": "2026-12-10T09:50:00Z",
+                    "head": {"sha": "abc123"},
+                }
+            ]
+        if "/issues/76/comments" in path:
+            return [
+                {
+                    "id": 7581266100,
+                    "user": {"login": "coderabbitai[bot]"},
+                    "body": (
+                        "<!-- This is an auto-generated comment: "
+                        "rate limited by coderabbit.ai -->\n"
+                        "**Next included review available in 31 minutes.**"
+                    ),
+                    "updated_at": "2026-12-10T09:50:00Z",
+                }
+            ]
+        if "/check-runs" in path:
+            return {"total_count": 0, "check_runs": []}
+        raise AssertionError(f"Unexpected REST call: {method} {path}")
+
+    monkeypatch.setattr(client, "_rest", fake_rest)
+
+    res = cr_pr_bridge.check_coderabbit_quota(client, now=now)
+    assert res["quota_available"] is False
+    assert res["reason"] == "rate_limit_comment"
+    assert res["retry_after_minutes"] == 21
+    assert res["next_available_at"] == "2026-12-10T10:21:00Z"
+    assert res["source_pr"] == 76
+
+
+def test_check_quota_detects_rolling_window_from_recent_check_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+    now = datetime(2026, 12, 10, 10, 20, 0, tzinfo=UTC)
+
+    def fake_rest(
+        method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> Any:
+        if path == "/repos/owner/repo":
+            return {"stargazers_count": 3}
+        if "/pulls?" in path:
+            return [
+                {
+                    "number": 75,
+                    "updated_at": "2026-12-10T09:55:00Z",
+                    "head": {"sha": "sha75"},
+                }
+            ]
+        if "/issues/75/comments" in path:
+            return []
+        if "/commits/sha75/check-runs" in path:
+            return {
+                "total_count": 1,
+                "check_runs": [
+                    {
+                        "name": "CodeRabbit",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "started_at": "2026-12-10T09:55:00Z",
+                        "app": {"slug": "coderabbitai"},
+                    }
+                ],
+            }
+        raise AssertionError(f"Unexpected REST call: {method} {path}")
+
+    monkeypatch.setattr(client, "_rest", fake_rest)
+
+    res = cr_pr_bridge.check_coderabbit_quota(client, window_minutes=60, now=now)
+    assert res["quota_available"] is False
+    assert res["reason"] == "rolling_window_active"
+    assert res["retry_after_minutes"] == 35
+    assert res["next_available_at"] == "2026-12-10T10:55:00Z"
+
+
+def test_check_quota_available_when_window_elapsed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+    now = datetime(2026, 12, 10, 11, 0, 0, tzinfo=UTC)
+
+    def fake_rest(
+        method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> Any:
+        if path == "/repos/owner/repo":
+            return {"stargazers_count": 3}
+        if "/pulls?" in path:
+            return [
+                {
+                    "number": 75,
+                    "updated_at": "2026-12-10T09:50:00Z",
+                    "head": {"sha": "sha75"},
+                }
+            ]
+        raise AssertionError(f"Unexpected REST call: {method} {path}")
+
+    monkeypatch.setattr(client, "_rest", fake_rest)
+
+    res = cr_pr_bridge.check_coderabbit_quota(client, window_minutes=60, now=now)
+    assert res["quota_available"] is True
+    assert res["reason"] == "window_clear"
+    assert res["retry_after_seconds"] == 0
