@@ -424,3 +424,160 @@ def test_request_json_retries_on_timeout(monkeypatch: pytest.MonkeyPatch) -> Non
     res = client._request_json("GET", "https://api.github.com/rate_limit")
     assert res == {"ok": True}
     assert attempts == 3
+
+
+def test_trigger_review_checks_box_when_unchecked_present(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+    calls: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    unchecked_body = (
+        "Thank you for using CodeRabbit!\n\n"
+        "- [ ] <!-- {\"checkboxId\": \"abc-123\"} --> Trigger review\n"
+    )
+
+    def fake_rest(
+        method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> Any:
+        calls.append((method, path, payload))
+        if method == "GET" and "/check-runs" in path:
+            return {"total_count": 1, "check_runs": [{"name": "pytest", "status": "in_progress"}]}
+        if method == "GET" and "/issues/77/comments" in path:
+            return [
+                {
+                    "id": 9001,
+                    "user": {"login": "coderabbitai[bot]"},
+                    "body": unchecked_body,
+                    "created_at": "2026-12-10T10:00:00Z",
+                    "updated_at": "2026-12-10T10:00:00Z",
+                }
+            ]
+        if method == "PATCH" and path == "/repos/owner/repo/issues/comments/9001":
+            return {"id": 9001, "body": (payload or {}).get("body", "")}
+        raise AssertionError(f"Unexpected REST call: {method} {path}")
+
+    monkeypatch.setattr(client, "_rest", fake_rest)
+
+    res = cr_pr_bridge.trigger_coderabbit_review(
+        client, pr_number=77, head_sha="deadbeef1234567", wait_bot_seconds=6
+    )
+    assert res["status"] == "checkbox_checked"
+    assert res["comment_id"] == 9001
+
+    patch_calls = [c for c in calls if c[0] == "PATCH"]
+    assert len(patch_calls) == 1
+    assert patch_calls[0][1] == "/repos/owner/repo/issues/comments/9001"
+    patched_body = (patch_calls[0][2] or {})["body"]
+    assert '- [x] <!-- {"checkboxId": "abc-123"} --> Trigger review' in patched_body
+    assert "- [ ]" not in patched_body
+
+
+def test_trigger_review_posts_mention_when_no_bot_comment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+    calls: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    def fake_rest(
+        method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> Any:
+        calls.append((method, path, payload))
+        if method == "GET" and "/check-runs" in path:
+            return {"total_count": 0, "check_runs": []}
+        if method == "GET" and "/issues/78/comments" in path:
+            return []
+        if method == "GET" and "/commits/cafebabe1234567" in path:
+            return {"commit": {"committer": {"date": "2026-12-10T10:00:00Z"}}}
+        if method == "POST" and path == "/repos/owner/repo/issues/78/comments":
+            return {"id": 9002, "body": (payload or {}).get("body", "")}
+        raise AssertionError(f"Unexpected REST call: {method} {path}")
+
+    monkeypatch.setattr(client, "_rest", fake_rest)
+
+    res = cr_pr_bridge.trigger_coderabbit_review(
+        client, pr_number=78, head_sha="cafebabe1234567", wait_bot_seconds=0
+    )
+    assert res["status"] == "comment_posted"
+    assert res["comment_id"] == 9002
+    post_calls = [c for c in calls if c[0] == "POST"]
+    assert len(post_calls) == 1
+    assert post_calls[0] == (
+        "POST",
+        "/repos/owner/repo/issues/78/comments",
+        {"body": "@coderabbitai review"},
+    )
+
+
+def test_trigger_review_skips_when_check_run_already_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+    calls: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    def fake_rest(
+        method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> Any:
+        calls.append((method, path, payload))
+        if method == "GET" and "/check-runs" in path:
+            return {
+                "total_count": 1,
+                "check_runs": [
+                    {
+                        "name": "CodeRabbit",
+                        "status": "in_progress",
+                        "conclusion": None,
+                        "app": {"slug": "coderabbitai"},
+                    }
+                ],
+            }
+        raise AssertionError(f"Should not fetch/modify comments when check-run exists: {path}")
+
+    monkeypatch.setattr(client, "_rest", fake_rest)
+
+    res = cr_pr_bridge.trigger_coderabbit_review(
+        client, pr_number=79, head_sha="feedface1234567", wait_bot_seconds=12
+    )
+    assert res["status"] == "skipped_check_exists"
+    assert all(c[0] == "GET" for c in calls)
+
+
+def test_trigger_review_skips_when_checkbox_already_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+    calls: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    checked_body = (
+        "CodeRabbit paused auto-review (<10 stars).\n\n"
+        "- [x] <!-- {\"checkboxId\": \"abc-123\"} --> Trigger review\n"
+    )
+
+    def fake_rest(
+        method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> Any:
+        calls.append((method, path, payload))
+        if method == "GET" and "/check-runs" in path:
+            return {"total_count": 0, "check_runs": []}
+        if method == "GET" and "/issues/80/comments" in path:
+            return [
+                {
+                    "id": 9005,
+                    "user": {"login": "coderabbitai[bot]"},
+                    "body": checked_body,
+                    "created_at": "2026-12-10T10:01:00Z",
+                    "updated_at": "2026-12-10T10:02:00Z",
+                }
+            ]
+        if method == "GET" and "/commits/112233445566778" in path:
+            return {"commit": {"committer": {"date": "2026-12-10T10:00:00Z"}}}
+        raise AssertionError(f"Unexpected mutating REST call: {method} {path}")
+
+    monkeypatch.setattr(client, "_rest", fake_rest)
+
+    res = cr_pr_bridge.trigger_coderabbit_review(
+        client, pr_number=80, head_sha="112233445566778", wait_bot_seconds=0
+    )
+    assert res["status"] == "already_triggered"
+    assert res["comment_id"] == 9005
+    assert not any(c[0] in {"PATCH", "POST"} for c in calls)

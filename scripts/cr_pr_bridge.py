@@ -43,6 +43,18 @@ _AI_PROMPT_DETAILS_RE = re.compile(
 _DETAILS_BLOCK_RE = re.compile(r"<details>.*?</details>", re.DOTALL | re.IGNORECASE)
 _HTML_TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_CR_UNCHECKED_TRIGGER_RE = re.compile(
+    r"- \[ \](\s*(?:<!--.*?-->\s*)?Trigger review)",
+    re.IGNORECASE,
+)
+_CR_CHECKED_TRIGGER_RE = re.compile(
+    r"- \[[xX]\]\s*(?:<!--.*?-->\s*)?Trigger review",
+    re.IGNORECASE,
+)
+_CR_MENTION_TRIGGER_RE = re.compile(
+    r"@coderabbitai\s+(?:full\s+)?review\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -84,6 +96,7 @@ class PRStatusReport:
     ready_to_merge: bool
     threads_verified: bool = True
     head_repo_matches_base: bool = True
+    cr_trigger: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize report into a JSON-compatible dictionary."""
@@ -782,6 +795,19 @@ class GitHubPRClient:
         else:
             cr_completed = cr_review_for_sha or cr_summary_present
 
+        cr_trigger: dict[str, Any] | None = None
+        if not cr_runs and not cr_completed and state == "open" and head_sha:
+            cr_trigger = trigger_coderabbit_review(
+                self,
+                pr_number=pr_number,
+                head_sha=head_sha,
+                wait_bot_seconds=0,
+                prefetched_check_runs=raw_runs,
+                prefetched_comments=(
+                    issue_comments if isinstance(issue_comments, list) else None
+                ),
+            )
+
         threads_verified = True
         try:
             findings = self._fetch_review_threads_graphql(pr_number)
@@ -825,6 +851,7 @@ class GitHubPRClient:
             ready_to_merge=ready_to_merge,
             threads_verified=threads_verified,
             head_repo_matches_base=head_repo_matches_base,
+            cr_trigger=cr_trigger,
         )
 
     def resolve_thread(self, thread_id: str) -> bool:
@@ -858,6 +885,35 @@ class GitHubPRClient:
         )
         if not isinstance(res, dict):
             raise RuntimeError("Unexpected response when posting PR comment")
+        return res
+
+    def list_issue_comments(self, pr_number: int) -> list[dict[str, Any]]:
+        """Fetch all issue comments on a pull request across pages."""
+        all_comments: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            res = self._rest(
+                "GET",
+                f"/repos/{self.owner}/{self.repo}/issues/{pr_number}/comments"
+                f"?per_page=100&page={page}",
+            )
+            if not isinstance(res, list) or not res:
+                break
+            all_comments.extend(c for c in res if isinstance(c, dict))
+            if len(res) < 100:
+                break
+            page += 1
+        return all_comments
+
+    def update_issue_comment(self, comment_id: int, body: str) -> dict[str, Any]:
+        """Update an existing PR issue comment via PATCH."""
+        res = self._rest(
+            "PATCH",
+            f"/repos/{self.owner}/{self.repo}/issues/comments/{comment_id}",
+            {"body": body},
+        )
+        if not isinstance(res, dict):
+            raise RuntimeError("Unexpected response when updating PR comment")
         return res
 
     def close_pr(self, pr_number: int) -> None:
@@ -956,6 +1012,200 @@ class GitHubPRClient:
             "sha": merge_res.get("sha") if isinstance(merge_res, dict) else None,
             "remote_branch_deleted": remote_deleted,
             "local_master_synced": local_synced,
+        }
+
+
+def _parse_iso_timestamp(ts: str | None) -> datetime | None:
+    """Parse GitHub ISO-8601 UTC timestamp string into an aware datetime."""
+    if not ts or not isinstance(ts, str):
+        return None
+    cleaned = ts.strip()
+    if not cleaned:
+        return None
+    if cleaned.endswith("Z"):
+        cleaned = cleaned[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(cleaned)
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def _has_coderabbit_check_run(check_runs: Sequence[dict[str, Any]]) -> bool:
+    """Return True if any check-run belongs to CodeRabbit (`queued`/`in_progress`/`completed`)."""
+    for run in check_runs:
+        name = str(run.get("name") or "").lower()
+        app_slug = str((run.get("app") or {}).get("slug") or "").lower()
+        status = str(run.get("status") or "").lower()
+        if ("coderabbit" in name or "coderabbit" in app_slug) and status in {
+            "queued",
+            "in_progress",
+            "completed",
+            "",
+        }:
+            return True
+    return False
+
+
+def _get_head_commit_datetime(client: GitHubPRClient, head_sha: str) -> datetime | None:
+    """Fetch commit timestamp for `head_sha` to scope comment idempotency checks."""
+    if not head_sha:
+        return None
+    try:
+        commit_data = client._rest(
+            "GET",
+            f"/repos/{client.owner}/{client.repo}/commits/{head_sha}",
+        )
+    except Exception:
+        return None
+    if not isinstance(commit_data, dict):
+        return None
+    commit_obj = commit_data.get("commit")
+    if not isinstance(commit_obj, dict):
+        return None
+    committer = commit_obj.get("committer") or {}
+    author = commit_obj.get("author") or {}
+    raw_date = (
+        committer.get("date")
+        if isinstance(committer, dict) and committer.get("date")
+        else (author.get("date") if isinstance(author, dict) else None)
+    )
+    return _parse_iso_timestamp(str(raw_date)) if raw_date else None
+
+
+def trigger_coderabbit_review(
+    client: GitHubPRClient,
+    pr_number: int,
+    head_sha: str,
+    wait_bot_seconds: int = 12,
+    *,
+    prefetched_check_runs: Sequence[dict[str, Any]] | None = None,
+    prefetched_comments: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Idempotently trigger CodeRabbit review on repos with <10 stars (no comment spam)."""
+    try:
+        # Step 1: Idempotency Gate — Check-run already exists for head_sha
+        if head_sha:
+            runs = (
+                list(prefetched_check_runs)
+                if prefetched_check_runs is not None
+                else client._fetch_all_check_runs(head_sha)
+            )
+            if _has_coderabbit_check_run(runs):
+                return {"status": "skipped_check_exists", "head_sha": head_sha}
+
+        # Step 2: Poll for Bot Summary Comment with `Trigger review`
+        comments = (
+            prefetched_comments
+            if prefetched_comments is not None
+            else client.list_issue_comments(pr_number)
+        )
+        poll_step = 3
+        waited = 0
+        while wait_bot_seconds > 0 and waited < wait_bot_seconds:
+            has_bot_trigger_comment = any(
+                str((c.get("user") or {}).get("login", "")).lower() in CODERABBIT_LOGINS
+                and "trigger review" in str(c.get("body") or "").lower()
+                for c in comments
+            )
+            if has_bot_trigger_comment:
+                break
+            sleep_for = min(poll_step, wait_bot_seconds - waited)
+            time.sleep(sleep_for)
+            waited += sleep_for
+            comments = client.list_issue_comments(pr_number)
+
+        # Step 3: Path A — Checkbox Patch on latest coderabbitai[bot] comment
+        bot_trigger_comments = [
+            c
+            for c in comments
+            if str((c.get("user") or {}).get("login", "")).lower() in CODERABBIT_LOGINS
+            and (
+                _CR_UNCHECKED_TRIGGER_RE.search(str(c.get("body") or ""))
+                or _CR_CHECKED_TRIGGER_RE.search(str(c.get("body") or ""))
+            )
+        ]
+        commit_dt: datetime | None = None
+        commit_dt_loaded = False
+
+        if bot_trigger_comments:
+            latest_bot = bot_trigger_comments[-1]
+            bot_body = str(latest_bot.get("body") or "")
+            comment_id = int(latest_bot.get("id") or 0)
+            if _CR_UNCHECKED_TRIGGER_RE.search(bot_body) and comment_id > 0:
+                updated_body = _CR_UNCHECKED_TRIGGER_RE.sub(r"- [x]\1", bot_body, count=1)
+                client.update_issue_comment(comment_id, updated_body)
+                return {
+                    "status": "checkbox_checked",
+                    "comment_id": comment_id,
+                    "head_sha": head_sha,
+                }
+            if _CR_CHECKED_TRIGGER_RE.search(bot_body):
+                # Verify whether checked box applies to current push (or no newer push timestamp)
+                if not commit_dt_loaded:
+                    commit_dt = _get_head_commit_datetime(client, head_sha)
+                    commit_dt_loaded = True
+                updated_dt = _parse_iso_timestamp(
+                    str(latest_bot.get("updated_at") or latest_bot.get("created_at") or "")
+                )
+                short_sha = head_sha[:7].lower() if len(head_sha) >= 7 else ""
+                sha_in_body = bool(head_sha and head_sha.lower() in bot_body.lower()) or bool(
+                    short_sha and short_sha in bot_body.lower()
+                )
+                if (
+                    sha_in_body
+                    or commit_dt is None
+                    or updated_dt is None
+                    or updated_dt >= commit_dt
+                ):
+                    return {
+                        "status": "already_triggered",
+                        "reason": "checkbox_already_checked",
+                        "comment_id": comment_id,
+                        "head_sha": head_sha,
+                    }
+
+        # Step 4: Idempotency check on existing `@coderabbitai review` comments since latest commit
+        if not commit_dt_loaded:
+            commit_dt = _get_head_commit_datetime(client, head_sha)
+            commit_dt_loaded = True
+
+        short_sha = head_sha[:7].lower() if len(head_sha) >= 7 else ""
+        for c in reversed(comments):
+            c_body = str(c.get("body") or "")
+            if not _CR_MENTION_TRIGGER_RE.search(c_body):
+                continue
+            c_dt = _parse_iso_timestamp(
+                str(c.get("updated_at") or c.get("created_at") or "")
+            )
+            sha_mentioned = bool(head_sha and head_sha.lower() in c_body.lower()) or bool(
+                short_sha and short_sha in c_body.lower()
+            )
+            if (
+                sha_mentioned
+                or commit_dt is None
+                or c_dt is None
+                or c_dt >= commit_dt
+            ):
+                return {
+                    "status": "already_triggered",
+                    "reason": "mention_already_posted",
+                    "comment_id": int(c.get("id") or 0),
+                    "head_sha": head_sha,
+                }
+
+        # Path B — Fallback Mention
+        posted = client.reply_to_pr(pr_number, "@coderabbitai review")
+        return {
+            "status": "comment_posted",
+            "comment_id": int(posted.get("id") or 0),
+            "head_sha": head_sha,
+        }
+    except Exception as exc:
+        return {
+            "status": "warning",
+            "warning": f"CodeRabbit auto-trigger degraded gracefully: {exc}",
+            "head_sha": head_sha,
         }
 
 
@@ -1354,6 +1604,25 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     p_ensure.add_argument("--title", type=str, default=None, help="PR title")
     p_ensure.add_argument("--body", type=str, default="", help="PR body")
     p_ensure.add_argument("--draft", action="store_true", help="Open as draft PR")
+    p_ensure.add_argument(
+        "--wait-bot",
+        type=int,
+        default=12,
+        help="Seconds to poll for CodeRabbit Trigger review comment (0 to skip wait)",
+    )
+
+    p_trigger = sub.add_parser(
+        "trigger-review",
+        help="Idempotently trigger CodeRabbit review via checkbox patch or @coderabbitai mention",
+    )
+    p_trigger.add_argument("--pr", type=int, default=None, help="PR number")
+    p_trigger.add_argument("--branch", type=str, default=None, help="Head branch")
+    p_trigger.add_argument(
+        "--wait",
+        type=int,
+        default=12,
+        help="Seconds to wait for coderabbitai[bot] summary comment before fallback mention",
+    )
 
     p_merge = sub.add_parser("auto-merge", help="Squash-merge verified green PR and sync master")
     p_merge.add_argument("--pr", type=int, default=None, help="PR number")
@@ -1433,17 +1702,49 @@ def main(argv: Sequence[str] | None = None) -> int:
             body=args.body,
             draft=args.draft,
         )
-        print(
-            json.dumps(
-                {
-                    "pr_number": pr.get("number"),
-                    "url": pr.get("html_url"),
-                    "state": pr.get("state"),
-                    "draft": pr.get("draft"),
-                },
-                indent=2,
+        pr_num_raw = pr.get("number")
+        head_sha = str((pr.get("head") or {}).get("sha") or "")
+        trigger_info: dict[str, Any] | None = None
+        if pr_num_raw is not None and not bool(pr.get("draft", False)):
+            if not head_sha:
+                refreshed = client._rest(
+                    "GET", f"/repos/{client.owner}/{client.repo}/pulls/{int(pr_num_raw)}"
+                )
+                if isinstance(refreshed, dict):
+                    head_sha = str((refreshed.get("head") or {}).get("sha") or "")
+            trigger_info = trigger_coderabbit_review(
+                client,
+                pr_number=int(pr_num_raw),
+                head_sha=head_sha,
+                wait_bot_seconds=args.wait_bot,
             )
+        out_payload: dict[str, Any] = {
+            "pr_number": pr_num_raw,
+            "url": pr.get("html_url"),
+            "state": pr.get("state"),
+            "draft": pr.get("draft"),
+        }
+        if trigger_info is not None:
+            out_payload["coderabbit_trigger"] = trigger_info
+        print(json.dumps(out_payload, indent=2))
+        return 0
+
+    if args.command == "trigger-review":
+        pr_num = _resolve_pr_number(client, repo_root, args.pr, args.branch)
+        pr_data = client._rest("GET", f"/repos/{client.owner}/{client.repo}/pulls/{pr_num}")
+        head_sha = (
+            str((pr_data.get("head") or {}).get("sha") or "")
+            if isinstance(pr_data, dict)
+            else ""
         )
+        res = trigger_coderabbit_review(
+            client,
+            pr_number=pr_num,
+            head_sha=head_sha,
+            wait_bot_seconds=args.wait,
+        )
+        res["pr_number"] = pr_num
+        print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0
 
     if args.command == "status":
@@ -1458,11 +1759,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.json:
             print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
         else:
+            trigger_suffix = (
+                f" | cr_trigger={report.cr_trigger.get('status')}"
+                if report.cr_trigger
+                else ""
+            )
             print(
                 f"PR #{report.pr_number} ({report.head_branch} -> {report.base_branch}) | "
                 f"round={report.round_num} | ci_completed={report.ci_completed} "
                 f"ci_passed={report.ci_passed} | cr_completed={report.cr_completed} | "
                 f"blockers={report.unresolved_blockers} | ready_to_merge={report.ready_to_merge}"
+                f"{trigger_suffix}"
             )
             for f in report.findings:
                 mark = "RESOLVED" if f.is_resolved else f.bucket
