@@ -311,7 +311,7 @@ Code: `WorktreeManager.abort_wave`, `WorktreeRollbackManager.abort_wave`
 
 **LIFO Wave Rollback**:
 A post-merge transactional reversal operation for the most recently *merged* **Wave** executed **after Wave merge** strictly in Last-In-First-Out order.
-Rule: It preserves a **Safety Backup Branch**, reverts the main branch to its pre-barrier commit, and restores **TaskStatus** via the **Kit Adapter**.
+Rule: It preserves a **Safety Backup Branch**, reverts the main branch to its pre-barrier commit, and resets **TaskStatus** via the **Kit Adapter**.
 _Avoid_: git revert, wave abort
 Code: `LIFORollbackViolationError`, `WorktreeRollbackManager.rollback_wave`
 
