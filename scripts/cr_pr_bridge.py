@@ -20,7 +20,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -928,6 +928,62 @@ class GitHubPRClient:
             {"state": "closed"},
         )
 
+    def rerun_failed_jobs(self, pr_number: int) -> dict[str, Any]:
+        """Rerun failed, cancelled, or timed-out workflow runs for a PR's head SHA."""
+        pr = self._rest("GET", f"/repos/{self.owner}/{self.repo}/pulls/{pr_number}")
+        head = pr.get("head") or {}
+        head_sha = str(head.get("sha") or "")
+        head_branch = str(head.get("ref") or "")
+        if head_sha:
+            query = f"head_sha={urllib.parse.quote(head_sha)}&per_page=100"
+        elif head_branch:
+            query = f"branch={urllib.parse.quote(head_branch)}&per_page=100"
+        else:
+            raise RuntimeError(f"PR #{pr_number} has neither head.sha nor head.ref")
+
+        runs_payload = self._rest(
+            "GET", f"/repos/{self.owner}/{self.repo}/actions/runs?{query}"
+        )
+        raw_runs = (
+            runs_payload.get("workflow_runs", [])
+            if isinstance(runs_payload, dict)
+            else []
+        )
+        target_conclusions = {"cancelled", "failure", "timed_out"}
+        rerun_run_ids: list[int] = []
+        matched_runs: list[dict[str, Any]] = []
+        for run in raw_runs if isinstance(raw_runs, list) else []:
+            if not isinstance(run, dict):
+                continue
+            conclusion = str(run.get("conclusion") or "").lower()
+            status = str(run.get("status") or "").lower()
+            if conclusion not in target_conclusions and status not in target_conclusions:
+                continue
+            run_id_raw = run.get("id")
+            if run_id_raw is None:
+                continue
+            run_id = int(run_id_raw)
+            self._rest(
+                "POST",
+                f"/repos/{self.owner}/{self.repo}/actions/runs/{run_id}/rerun-failed-jobs",
+            )
+            rerun_run_ids.append(run_id)
+            matched_runs.append(
+                {
+                    "id": run_id,
+                    "name": str(run.get("name") or ""),
+                    "conclusion": run.get("conclusion"),
+                    "status": run.get("status"),
+                }
+            )
+        return {
+            "pr_number": pr_number,
+            "head_sha": head_sha,
+            "rerun_run_ids": rerun_run_ids,
+            "runs": matched_runs,
+            "count": len(rerun_run_ids),
+        }
+
     def delete_remote_branch(self, branch: str) -> bool:
         """Delete a remote branch ref on origin via GitHub API."""
         encoded = urllib.parse.quote(branch, safe="")
@@ -1714,6 +1770,39 @@ def run_all_clusters_audit(
     }
 
 
+def watch_pr_status(
+    client: GitHubPRClient,
+    pr_number: int,
+    *,
+    previous_paths: Sequence[str] = (),
+    interval_sec: int = 45,
+    timeout_sec: int = 600,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    monotonic_fn: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    """Poll PR status until both CI and CodeRabbit complete or timeout expires."""
+    start = monotonic_fn()
+    deadline = start + max(0, timeout_sec)
+    while True:
+        report = client.get_pr_status(pr_number, previous_paths=previous_paths)
+        if report.ci_completed and report.cr_completed:
+            payload = report.to_dict()
+            payload["timed_out"] = False
+            return payload
+        now = monotonic_fn()
+        if now >= deadline:
+            payload = report.to_dict()
+            payload["timed_out"] = True
+            return payload
+        remaining = deadline - now
+        sleep_for = min(max(0.0, float(interval_sec)), remaining)
+        if sleep_for <= 0:
+            payload = report.to_dict()
+            payload["timed_out"] = True
+            return payload
+        sleep_fn(sleep_for)
+
+
 def _resolve_pr_number(
     client: GitHubPRClient,
     repo_root: Path,
@@ -1752,6 +1841,38 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         help="Previously edited paths for WHACK_A_MOLE detection",
     )
     p_status.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    p_watch = sub.add_parser(
+        "watch",
+        help="Poll PR status until CI and CodeRabbit complete or timeout expires",
+    )
+    p_watch.add_argument("--pr", type=int, default=None, help="PR number")
+    p_watch.add_argument("--branch", type=str, default=None, help="Branch name")
+    p_watch.add_argument(
+        "--prev-paths",
+        nargs="*",
+        default=(),
+        help="Previously edited paths for WHACK_A_MOLE detection",
+    )
+    p_watch.add_argument(
+        "--interval",
+        type=int,
+        default=45,
+        help="Polling interval in seconds (default: 45)",
+    )
+    p_watch.add_argument(
+        "--timeout",
+        type=int,
+        default=600,
+        help="Timeout in seconds (default: 600)",
+    )
+
+    p_rerun = sub.add_parser(
+        "rerun-failed",
+        help="Rerun failed, cancelled, or timed-out GitHub Actions workflow jobs for a PR",
+    )
+    p_rerun.add_argument("--pr", type=int, default=None, help="PR number")
+    p_rerun.add_argument("--branch", type=str, default=None, help="Branch name")
 
     p_ensure = sub.add_parser("ensure-pr", help="Create or return open PR for current branch")
     p_ensure.add_argument("--branch", type=str, default=None, help="Head branch")
@@ -1962,6 +2083,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             for f in report.findings:
                 mark = "RESOLVED" if f.is_resolved else f.bucket
                 print(f"  - [{mark}/{f.severity}] {f.path}:{f.line} — {f.title}")
+        return 0
+
+    if args.command == "watch":
+        pr_num = _resolve_pr_number(client, repo_root, args.pr, args.branch)
+        payload = watch_pr_status(
+            client,
+            pr_num,
+            previous_paths=args.prev_paths,
+            interval_sec=args.interval,
+            timeout_sec=args.timeout,
+        )
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == "rerun-failed":
+        pr_num = _resolve_pr_number(client, repo_root, args.pr, args.branch)
+        res = client.rerun_failed_jobs(pr_num)
+        print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0
 
     if args.command == "auto-merge":

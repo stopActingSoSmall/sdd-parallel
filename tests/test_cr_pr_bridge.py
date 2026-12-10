@@ -722,3 +722,150 @@ def test_check_quota_available_when_window_elapsed(
     assert res["quota_available"] is True
     assert res["reason"] == "window_clear"
     assert res["retry_after_seconds"] == 0
+
+
+def test_rerun_failed_jobs_reruns_cancelled_and_failed_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+    rerun_calls: list[str] = []
+
+    def fake_rest(
+        method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> Any:
+        if method == "GET" and path == "/repos/owner/repo/pulls/77":
+            return {"number": 77, "head": {"sha": "deadbeef77", "ref": "feat/test"}}
+        runs_path = "/repos/owner/repo/actions/runs?head_sha=deadbeef77&per_page=100"
+        if method == "GET" and path == runs_path:
+            return {
+                "workflow_runs": [
+                    {
+                        "id": 1001,
+                        "name": "Verify (ubuntu-latest)",
+                        "status": "completed",
+                        "conclusion": "success",
+                    },
+                    {
+                        "id": 1002,
+                        "name": "Verify (macos-latest)",
+                        "status": "completed",
+                        "conclusion": "cancelled",
+                    },
+                    {
+                        "id": 1003,
+                        "name": "Verify (windows-latest)",
+                        "status": "completed",
+                        "conclusion": "timed_out",
+                    },
+                ]
+            }
+        if method == "POST" and path.endswith("/rerun-failed-jobs"):
+            rerun_calls.append(path)
+            return {}
+        raise AssertionError(f"Unexpected REST call: {method} {path}")
+
+    monkeypatch.setattr(client, "_rest", fake_rest)
+
+    res = client.rerun_failed_jobs(77)
+    assert res["pr_number"] == 77
+    assert res["head_sha"] == "deadbeef77"
+    assert res["rerun_run_ids"] == [1002, 1003]
+    assert res["count"] == 2
+    assert rerun_calls == [
+        "/repos/owner/repo/actions/runs/1002/rerun-failed-jobs",
+        "/repos/owner/repo/actions/runs/1003/rerun-failed-jobs",
+    ]
+
+
+def _make_status_report(
+    *, ci_completed: bool, cr_completed: bool, ci_passed: bool = True
+) -> cr_pr_bridge.PRStatusReport:
+    return cr_pr_bridge.PRStatusReport(
+        pr_number=78,
+        head_branch="feat/cr-quota-gate",
+        base_branch="master",
+        head_sha="abc123",
+        state="open",
+        draft=False,
+        mergeable_state="clean",
+        ci_completed=ci_completed,
+        ci_passed=ci_passed,
+        cr_completed=cr_completed,
+        round_num=1,
+        checks=[],
+        findings=[],
+        unresolved_blockers=0,
+        whack_a_mole_paths=[],
+        ready_to_merge=ci_completed and ci_passed and cr_completed,
+    )
+
+
+def test_watch_pr_status_exits_early_when_ci_and_cr_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+    polls = iter(
+        [
+            _make_status_report(ci_completed=False, cr_completed=False),
+            _make_status_report(ci_completed=True, cr_completed=False),
+            _make_status_report(ci_completed=True, cr_completed=True),
+        ]
+    )
+    monkeypatch.setattr(
+        client,
+        "get_pr_status",
+        lambda pr_number, previous_paths=(): next(polls),
+    )
+
+    clock = {"now": 0.0}
+    sleeps: list[float] = []
+
+    def fake_sleep(sec: float) -> None:
+        sleeps.append(sec)
+        clock["now"] += sec
+
+    res = cr_pr_bridge.watch_pr_status(
+        client,
+        78,
+        interval_sec=45,
+        timeout_sec=600,
+        sleep_fn=fake_sleep,
+        monotonic_fn=lambda: clock["now"],
+    )
+    assert res["timed_out"] is False
+    assert res["ci_completed"] is True
+    assert res["cr_completed"] is True
+    assert res["ready_to_merge"] is True
+    assert sleeps == [45.0, 45.0]
+
+
+def test_watch_pr_status_exits_on_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+    monkeypatch.setattr(
+        client,
+        "get_pr_status",
+        lambda pr_number, previous_paths=(): _make_status_report(
+            ci_completed=True, cr_completed=False
+        ),
+    )
+
+    clock = {"now": 0.0}
+    sleeps: list[float] = []
+
+    def fake_sleep(sec: float) -> None:
+        sleeps.append(sec)
+        clock["now"] += sec
+
+    res = cr_pr_bridge.watch_pr_status(
+        client,
+        78,
+        interval_sec=45,
+        timeout_sec=100,
+        sleep_fn=fake_sleep,
+        monotonic_fn=lambda: clock["now"],
+    )
+    assert res["timed_out"] is True
+    assert res["cr_completed"] is False
+    assert sleeps == [45.0, 45.0, 10.0]
