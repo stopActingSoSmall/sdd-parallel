@@ -537,6 +537,7 @@ def test_worktree_verify_and_claim_across_all_sdd_kits(tmp_path: Path) -> None:
     assert violations == []
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("kit", ["bmad", "spec-kit", "gsd", "openspec", "beads"])
 def test_all_five_kits_full_wave_lifecycle_merge_and_rollback(tmp_path: Path, kit: str) -> None:
     """Verify plan -> prepare -> PreToolUse guard -> verify -> 3-way merge -> rollback
