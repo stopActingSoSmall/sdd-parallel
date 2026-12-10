@@ -11,9 +11,11 @@ documentation, assets, uncovered scripts, or .gitignored scratch/private files.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import subprocess
 import sys
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -28,6 +30,32 @@ _RESOURCE_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_cli.py",
     ),
 }
+
+_ARTIFACT_TEST_MAP: dict[str, tuple[str, ...]] = {
+    "src/sdd_parallel/cli.py": (
+        "tests/test_cli.py",
+        "tests/test_demo_e2e.py",
+    ),
+    "src/sdd_parallel/plugin_installer.py": (
+        "tests/test_plugin_and_autopilot.py",
+        "tests/test_spec_kit_extension.py",
+    ),
+    "src/sdd_parallel/harnesses.py": (
+        "tests/test_plugin_and_autopilot.py",
+        "tests/test_spec_kit_extension.py",
+    ),
+    "src/sdd_parallel/inspector.py": ("tests/test_inspector.py",),
+}
+
+_FULL_ESCALATION_EXACT: frozenset[str] = frozenset(
+    {
+        "pyproject.toml",
+        "uv.lock",
+        "tests/conftest.py",
+        "tests/__init__.py",
+        "src/sdd_parallel/models.py",
+    }
+)
 
 _GOVERNANCE_INVARIANT_EXACT: frozenset[str] = frozenset(
     {
@@ -286,6 +314,178 @@ def collect_changed_files(
     return sorted(p for p in changed if p)
 
 
+def _strip_docstrings(tree: ast.AST) -> ast.AST:
+    """Remove module/class/function docstrings in-place for structural AST comparison."""
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if (
+                node.body
+                and isinstance(node.body[0], ast.Expr)
+                and isinstance(node.body[0].value, ast.Constant)
+                and isinstance(node.body[0].value.value, str)
+            ):
+                if len(node.body) > 1:
+                    node.body.pop(0)
+                else:
+                    node.body[0] = ast.Pass()
+    return tree
+
+
+def has_only_docstring_or_comment_diff(base_source: str, current_source: str) -> bool:
+    """Return True iff sources differ textually but have identical docstring-stripped ASTs."""
+    if base_source == current_source:
+        return False
+    try:
+        base_tree = _strip_docstrings(ast.parse(base_source))
+        curr_tree = _strip_docstrings(ast.parse(current_source))
+    except SyntaxError:
+        return False
+    return ast.dump(base_tree, include_attributes=False) == ast.dump(
+        curr_tree, include_attributes=False
+    )
+
+
+def is_docstring_only_change(repo_root: Path, rel: str, base_ref: str = "HEAD") -> bool:
+    """Compare working-tree file against git `base_ref` for docstring/comment-only edits."""
+    target = repo_root / rel
+    if not target.is_file():
+        return False
+    proc = subprocess.run(
+        ["git", "show", f"{base_ref}:{rel}"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if proc.returncode != 0:
+        return False
+    try:
+        current_source = target.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return has_only_docstring_or_comment_diff(proc.stdout, current_source)
+
+
+def _module_info_for_src_path(rel: str) -> tuple[str, bool] | None:
+    """Return `(dotted_module, is_package)` for a file under `src/sdd_parallel/`."""
+    if not rel.startswith("src/sdd_parallel/") or not rel.endswith(".py"):
+        return None
+    inner = rel[len("src/") : -len(".py")].replace("/", ".")
+    if inner.endswith(".__init__"):
+        return inner[: -len(".__init__")], True
+    return inner, False
+
+
+def _extract_imported_modules(
+    file_path: Path,
+    current_module: str | None = None,
+    is_package: bool = False,
+) -> set[str]:
+    """Extract imported `sdd_parallel.*` module names from a Python file via stdlib AST."""
+    try:
+        source = file_path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+    except (OSError, SyntaxError):
+        return set()
+
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("sdd_parallel"):
+                    imported.add(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            resolved_mod: str | None = node.module
+            if node.level > 0 and current_module is not None:
+                parts = current_module.split(".")
+                pkg_parts = parts if is_package else parts[:-1]
+                up = node.level - 1
+                base_parts = pkg_parts[: len(pkg_parts) - up] if up <= len(pkg_parts) else []
+                if base_parts:
+                    resolved_mod = (
+                        f"{'.'.join(base_parts)}.{node.module}"
+                        if node.module
+                        else ".".join(base_parts)
+                    )
+            if resolved_mod and resolved_mod.startswith("sdd_parallel"):
+                imported.add(resolved_mod)
+                for alias in node.names:
+                    if alias.name != "*":
+                        imported.add(f"{resolved_mod}.{alias.name}")
+    return imported
+
+
+def build_reverse_import_graph(repo_root: Path) -> tuple[dict[str, set[str]], list[str]]:
+    """Build transitive reverse-import edges across `src/sdd_parallel/` and `tests/`."""
+    src_root = repo_root / "src" / "sdd_parallel"
+    tests_root = repo_root / "tests"
+
+    module_to_rel: dict[str, str] = {}
+    src_files: list[tuple[str, Path, str, bool]] = []
+    if src_root.is_dir():
+        for py_file in sorted(src_root.rglob("*.py")):
+            rel = normalize_rel_path(py_file.relative_to(repo_root).as_posix())
+            info = _module_info_for_src_path(rel)
+            if info is not None:
+                mod_name, is_pkg = info
+                module_to_rel[mod_name] = rel
+                src_files.append((rel, py_file, mod_name, is_pkg))
+
+    reverse_edges: dict[str, set[str]] = {}
+    for rel, py_file, mod_name, is_pkg in src_files:
+        for imp in _extract_imported_modules(py_file, mod_name, is_pkg):
+            target_rel = module_to_rel.get(imp)
+            if target_rel and target_rel != rel:
+                reverse_edges.setdefault(target_rel, set()).add(rel)
+
+    all_tests: list[str] = []
+    if tests_root.is_dir():
+        for test_file in sorted(tests_root.glob("test_*.py")):
+            test_rel = normalize_rel_path(test_file.relative_to(repo_root).as_posix())
+            all_tests.append(test_rel)
+            for imp in _extract_imported_modules(test_file):
+                target_rel = module_to_rel.get(imp)
+                if target_rel:
+                    reverse_edges.setdefault(target_rel, set()).add(test_rel)
+
+    return reverse_edges, all_tests
+
+
+def resolve_impacted_tests(
+    repo_root: Path,
+    changed_src_rel: str,
+    reverse_edges: dict[str, set[str]],
+) -> set[str]:
+    """Compute transitive blast-radius test files for a changed `src/sdd_parallel/*.py`."""
+    impacted: set[str] = set()
+    visited: set[str] = {changed_src_rel}
+    queue: deque[str] = deque([changed_src_rel])
+
+    while queue:
+        current = queue.popleft()
+        for mapped in _ARTIFACT_TEST_MAP.get(current, ()):
+            if (repo_root / mapped).is_file():
+                impacted.add(mapped)
+        if current.startswith("src/sdd_parallel/adapters/"):
+            for adapter_test in (
+                "tests/test_multi_sdd_adapters.py",
+                "tests/test_bmad_preflight_and_worktree.py",
+            ):
+                if (repo_root / adapter_test).is_file():
+                    impacted.add(adapter_test)
+
+        for dep in reverse_edges.get(current, ()):
+            if dep.startswith("tests/test_") and dep.endswith(".py"):
+                impacted.add(dep)
+            elif dep not in visited:
+                visited.add(dep)
+                queue.append(dep)
+
+    return impacted
+
+
 def _is_governance_invariant_path(rel: str) -> bool:
     return rel in _GOVERNANCE_INVARIANT_EXACT or rel.startswith(".agents/rules/")
 
@@ -323,6 +523,8 @@ def plan_verification(
     repo_root: Path,
     force_full: bool = False,
     ignored_checker: Callable[[Path, Sequence[str]], set[str]] | None = None,
+    base_ref: str = "HEAD",
+    docstring_checker: Callable[[Path, str, str], bool] | None = None,
 ) -> VerificationPlan:
     """Build a minimal, sound verification plan for the given changed paths."""
     norm_files = tuple(
@@ -349,6 +551,7 @@ def plan_verification(
         return VerificationPlan(changed_files=())
 
     checker = ignored_checker or find_gitignored_paths
+    doc_checker = docstring_checker or is_docstring_only_change
     ignored_set = checker(repo_root, norm_files)
 
     ignored_skipped: list[str] = []
@@ -358,6 +561,14 @@ def plan_verification(
     ruff_targets: set[str] = set()
     run_mypy = False
     run_drift_sentinel = False
+    has_src_package_change = False
+    reverse_graph_cache: tuple[dict[str, set[str]], list[str]] | None = None
+
+    def _get_graph() -> tuple[dict[str, set[str]], list[str]]:
+        nonlocal reverse_graph_cache
+        if reverse_graph_cache is None:
+            reverse_graph_cache = build_reverse_import_graph(repo_root)
+        return reverse_graph_cache
 
     for rel in norm_files:
         is_ignored = rel in ignored_set
@@ -372,15 +583,28 @@ def plan_verification(
 
         # 2. Core Python package source
         if rel.startswith("src/sdd_parallel/") and rel.endswith(".py"):
-            full_pytest = True
             run_mypy = True
             run_drift_sentinel = True
             ruff_targets.update({"src/", "tests/", "scripts/"})
+            if rel in _FULL_ESCALATION_EXACT:
+                full_pytest = True
+                has_src_package_change = True
+                continue
+            if doc_checker(repo_root, rel, base_ref):
+                continue
+            has_src_package_change = True
+            reverse_edges, _ = _get_graph()
+            impacted = resolve_impacted_tests(repo_root, rel, reverse_edges)
+            if impacted:
+                pytest_targets.update(impacted)
+            else:
+                full_pytest = True
             continue
 
         # 3. Runtime resources inside src/sdd_parallel/resources/
         if rel.startswith("src/sdd_parallel/resources/"):
             run_drift_sentinel = True
+            has_src_package_change = True
             mapped = _RESOURCE_TEST_MAP.get(rel)
             if mapped:
                 pytest_targets.update(mapped)
@@ -455,6 +679,14 @@ def plan_verification(
         # 12. Everything else (uncovered docs, assets, LICENSE, CHANGELOG, CI yaml, etc.)
         docs_skipped.append(rel)
 
+    if has_src_package_change and (repo_root / "tests/test_architecture_invariants.py").is_file():
+        pytest_targets.add("tests/test_architecture_invariants.py")
+
+    if not full_pytest and pytest_targets:
+        _, all_tests = _get_graph()
+        if all_tests and len(pytest_targets) > len(all_tests) * 0.5:
+            full_pytest = True
+
     commands: list[tuple[str, ...]] = []
     ordered_ruff = tuple(sorted(ruff_targets))
     ordered_pytest = tuple(sorted(pytest_targets))
@@ -468,7 +700,7 @@ def plan_verification(
     if full_pytest:
         commands.append(("uv", "run", "pytest", "-q"))
     elif ordered_pytest:
-        commands.append(("uv", "run", "pytest", *ordered_pytest, "-q"))
+        commands.append(("uv", "run", "pytest", *ordered_pytest, "-m", "not slow", "-q"))
 
     if run_drift_sentinel:
         commands.append(
@@ -556,7 +788,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             include_vault=not args.no_vault,
         )
 
-    plan = plan_verification(changed, repo_root=repo_root, force_full=args.full)
+    plan = plan_verification(
+        changed,
+        repo_root=repo_root,
+        force_full=args.full,
+        base_ref=args.base or "HEAD",
+    )
 
     if args.json:
         print(json.dumps(plan.to_dict(), indent=2, ensure_ascii=False))

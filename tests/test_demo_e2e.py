@@ -6,10 +6,14 @@ import io
 import shutil
 from pathlib import Path
 
+import pytest
+
 from sdd_parallel.cli import main
 from sdd_parallel.demo import _DEMO_KIT_TASKS, run_demo
 from sdd_parallel.models import FileRole
 from sdd_parallel.worktree import _restore_os_writable
+
+pytestmark = pytest.mark.slow
 
 
 def test_run_demo_verifies_all_four_steps_and_cleans_temp() -> None:

@@ -90,3 +90,4 @@ namespace_packages = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = ["slow: slow subprocess/worktree integration tests"]

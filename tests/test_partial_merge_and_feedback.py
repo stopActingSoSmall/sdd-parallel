@@ -48,6 +48,7 @@ def _git_head(cwd: Path) -> str:
     ).stdout.strip()
 
 
+@pytest.mark.slow
 def test_partial_merge_commits_healthy_tracks_on_git_conflict(tmp_path: Path) -> None:
     """Healthy tracks commit to master while conflicting track gets backup, feedback & Wave 2+."""
     repo = tmp_path / "partial_conflict_repo"
@@ -216,6 +217,7 @@ def test_partial_merge_commits_healthy_tracks_on_git_conflict(tmp_path: Path) ->
     assert "11-3" in w2_plus_ids
 
 
+@pytest.mark.slow
 def test_partial_merge_bisects_culprit_on_checkpoint_gate_failure(tmp_path: Path) -> None:
     """Type-2 collision breaking pytest bisects culprit track-b, preserves track-a, injects NACK."""
     repo = tmp_path / "bisection_repo"
@@ -356,6 +358,7 @@ def test_partial_merge_bisects_culprit_on_checkpoint_gate_failure(tmp_path: Path
     assert "PREVIOUS ATTEMPT FAILED BARRIER GATE" in prompt
 
 
+@pytest.mark.slow
 def test_partial_merge_raises_when_all_tracks_fail(tmp_path: Path) -> None:
     """If every track fails checkpoint gates under partial_merge=True, master rolls back."""
     repo = tmp_path / "all_fail_repo"
@@ -489,6 +492,7 @@ def test_defer_escalated_task_uses_dag_rescheduler(tmp_path: Path) -> None:
     assert "src/shared.py" in w3.tracks[0].exclusive_write_files
 
 
+@pytest.mark.slow
 def test_strict_backward_compatibility_default_partial_merge_false(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -609,6 +613,7 @@ def test_strict_backward_compatibility_default_partial_merge_false(
     assert out_json["rescheduled_plan"].endswith(".parallel/wave-plan.json")
 
 
+@pytest.mark.slow
 def test_wave_runner_auto_merge_and_config_partial_merge(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -974,6 +979,7 @@ def test_multi_story_track_barrier_feedback_json_preserves_all_entries(tmp_path:
     assert "FAILED test_b" in ctx_md
 
 
+@pytest.mark.slow
 def test_verify_wave_ast_diff_gate_creates_backup_branch_and_defer_flag(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1156,6 +1162,7 @@ def test_occ_merge_priority_merges_higher_centrality_track_first(tmp_path: Path)
     assert wm.last_merge_outcome.rejected_tracks["track-a"].failed_stage == "git_merge"
 
 
+@pytest.mark.slow
 def test_atomic_rollback_multi_track_checkpoint_gate_tags_unisolated_nack(tmp_path: Path) -> None:
     """When partial_merge=False rolls back >=2 tracks on checkpoint_gate, NACK is marked."""
     repo = tmp_path / "unisolated_atomic_repo"
