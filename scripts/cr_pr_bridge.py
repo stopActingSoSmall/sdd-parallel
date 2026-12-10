@@ -20,9 +20,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +53,10 @@ _CR_CHECKED_TRIGGER_RE = re.compile(
 )
 _CR_MENTION_TRIGGER_RE = re.compile(
     r"@coderabbitai\s+(?:full\s+)?review\b",
+    re.IGNORECASE,
+)
+_CR_RATE_LIMIT_MINUTES_RE = re.compile(
+    r"Next included review available in\s+(\d+)\s+(minute|minutes|hour|hours|second|seconds)",
     re.IGNORECASE,
 )
 
@@ -924,6 +928,62 @@ class GitHubPRClient:
             {"state": "closed"},
         )
 
+    def rerun_failed_jobs(self, pr_number: int) -> dict[str, Any]:
+        """Rerun failed, cancelled, or timed-out workflow runs for a PR's head SHA."""
+        pr = self._rest("GET", f"/repos/{self.owner}/{self.repo}/pulls/{pr_number}")
+        head = pr.get("head") or {}
+        head_sha = str(head.get("sha") or "")
+        head_branch = str(head.get("ref") or "")
+        if head_sha:
+            query = f"head_sha={urllib.parse.quote(head_sha)}&per_page=100"
+        elif head_branch:
+            query = f"branch={urllib.parse.quote(head_branch)}&per_page=100"
+        else:
+            raise RuntimeError(f"PR #{pr_number} has neither head.sha nor head.ref")
+
+        runs_payload = self._rest(
+            "GET", f"/repos/{self.owner}/{self.repo}/actions/runs?{query}"
+        )
+        raw_runs = (
+            runs_payload.get("workflow_runs", [])
+            if isinstance(runs_payload, dict)
+            else []
+        )
+        target_conclusions = {"cancelled", "failure", "timed_out"}
+        rerun_run_ids: list[int] = []
+        matched_runs: list[dict[str, Any]] = []
+        for run in raw_runs if isinstance(raw_runs, list) else []:
+            if not isinstance(run, dict):
+                continue
+            conclusion = str(run.get("conclusion") or "").lower()
+            status = str(run.get("status") or "").lower()
+            if conclusion not in target_conclusions and status not in target_conclusions:
+                continue
+            run_id_raw = run.get("id")
+            if run_id_raw is None:
+                continue
+            run_id = int(run_id_raw)
+            self._rest(
+                "POST",
+                f"/repos/{self.owner}/{self.repo}/actions/runs/{run_id}/rerun-failed-jobs",
+            )
+            rerun_run_ids.append(run_id)
+            matched_runs.append(
+                {
+                    "id": run_id,
+                    "name": str(run.get("name") or ""),
+                    "conclusion": run.get("conclusion"),
+                    "status": run.get("status"),
+                }
+            )
+        return {
+            "pr_number": pr_number,
+            "head_sha": head_sha,
+            "rerun_run_ids": rerun_run_ids,
+            "runs": matched_runs,
+            "count": len(rerun_run_ids),
+        }
+
     def delete_remote_branch(self, branch: str) -> bool:
         """Delete a remote branch ref on origin via GitHub API."""
         encoded = urllib.parse.quote(branch, safe="")
@@ -1206,6 +1266,157 @@ def trigger_coderabbit_review(
             "status": "warning",
             "warning": f"CodeRabbit auto-trigger degraded gracefully: {exc}",
             "head_sha": head_sha,
+        }
+
+
+def check_coderabbit_quota(
+    client: GitHubPRClient,
+    *,
+    window_minutes: int = 60,
+    star_threshold: int = 10,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Check whether CodeRabbit OSS review quota is available based on stars & recent PRs."""
+    current_dt = now or datetime.now(UTC)
+    stargazers_count: int | None = None
+    try:
+        repo_meta = client._rest("GET", f"/repos/{client.owner}/{client.repo}")
+        if isinstance(repo_meta, dict) and repo_meta.get("stargazers_count") is not None:
+            stargazers_count = int(repo_meta["stargazers_count"])
+    except Exception:
+        stargazers_count = None
+
+    if stargazers_count is not None and stargazers_count >= star_threshold:
+        return {
+            "quota_available": True,
+            "reason": "stars_threshold_met",
+            "stargazers_count": stargazers_count,
+            "star_threshold": star_threshold,
+            "retry_after_seconds": 0,
+            "next_available_at": None,
+        }
+
+    try:
+        pulls = client._rest(
+            "GET",
+            f"/repos/{client.owner}/{client.repo}/pulls"
+            "?state=all&sort=updated&direction=desc&per_page=5",
+        )
+        if not isinstance(pulls, list):
+            pulls = []
+
+        window_delta = timedelta(minutes=max(window_minutes, 1))
+        best_reset_dt: datetime | None = None
+        best_reason = "window_clear"
+        source_pr: int | None = None
+
+        for pr in pulls:
+            if not isinstance(pr, dict):
+                continue
+            pr_num = pr.get("number")
+            if pr_num is None:
+                continue
+            pr_updated = _parse_iso_timestamp(str(pr.get("updated_at") or ""))
+            if pr_updated is not None and (current_dt - pr_updated) > window_delta:
+                continue
+
+            # 1. Exact rate-limit reset marker from CodeRabbit comment
+            comments = client.list_issue_comments(int(pr_num))
+            for c in reversed(comments):
+                login = str((c.get("user") or {}).get("login", "")).lower()
+                if login not in CODERABBIT_LOGINS:
+                    continue
+                body = str(c.get("body") or "")
+                if (
+                    "rate limited by coderabbit.ai" not in body.lower()
+                    and "review limit reached" not in body.lower()
+                ):
+                    continue
+                m = _CR_RATE_LIMIT_MINUTES_RE.search(body)
+                c_dt = _parse_iso_timestamp(
+                    str(c.get("updated_at") or c.get("created_at") or "")
+                )
+                if m and c_dt is not None:
+                    amount = int(m.group(1))
+                    unit = m.group(2).lower()
+                    if unit.startswith("hour"):
+                        wait_td = timedelta(hours=amount)
+                    elif unit.startswith("second"):
+                        wait_td = timedelta(seconds=amount)
+                    else:
+                        wait_td = timedelta(minutes=amount)
+                    reset_dt = c_dt + wait_td
+                    if reset_dt > current_dt and (
+                        best_reset_dt is None or reset_dt > best_reset_dt
+                    ):
+                        best_reset_dt = reset_dt
+                        best_reason = "rate_limit_comment"
+                        source_pr = int(pr_num)
+                break
+
+            # 2. Rolling window from executed (non-skipped) CodeRabbit check-runs
+            head_sha = str((pr.get("head") or {}).get("sha") or "")
+            if head_sha:
+                runs = client._fetch_all_check_runs(head_sha)
+                for run in runs:
+                    name = str(run.get("name") or "").lower()
+                    app_slug = str((run.get("app") or {}).get("slug") or "").lower()
+                    if "coderabbit" not in name and "coderabbit" not in app_slug:
+                        continue
+                    conclusion = str(run.get("conclusion") or "").lower()
+                    status = str(run.get("status") or "").lower()
+                    if conclusion == "skipped":
+                        continue
+                    if status not in {"queued", "in_progress", "completed"}:
+                        continue
+                    run_dt = _parse_iso_timestamp(
+                        str(run.get("started_at") or run.get("completed_at") or "")
+                    )
+                    if run_dt is not None:
+                        reset_dt = run_dt + window_delta
+                        if reset_dt > current_dt and (
+                            best_reset_dt is None or reset_dt > best_reset_dt
+                        ):
+                            best_reset_dt = reset_dt
+                            best_reason = "rolling_window_active"
+                            source_pr = int(pr_num)
+
+        if best_reset_dt is not None and best_reset_dt > current_dt:
+            retry_sec = int((best_reset_dt - current_dt).total_seconds())
+            return {
+                "quota_available": False,
+                "reason": best_reason,
+                "stargazers_count": stargazers_count,
+                "star_threshold": star_threshold,
+                "window_minutes": window_minutes,
+                "retry_after_seconds": max(retry_sec, 1),
+                "retry_after_minutes": max((retry_sec + 59) // 60, 1),
+                "next_available_at": best_reset_dt.astimezone(UTC).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"
+                ),
+                "source_pr": source_pr,
+            }
+
+        return {
+            "quota_available": True,
+            "reason": "window_clear",
+            "stargazers_count": stargazers_count,
+            "star_threshold": star_threshold,
+            "window_minutes": window_minutes,
+            "retry_after_seconds": 0,
+            "retry_after_minutes": 0,
+            "next_available_at": None,
+            "source_pr": None,
+        }
+    except Exception as exc:
+        return {
+            "quota_available": True,
+            "reason": "warning",
+            "warning": f"CodeRabbit quota check degraded gracefully: {exc}",
+            "stargazers_count": stargazers_count,
+            "star_threshold": star_threshold,
+            "retry_after_seconds": 0,
+            "next_available_at": None,
         }
 
 
@@ -1559,6 +1770,39 @@ def run_all_clusters_audit(
     }
 
 
+def watch_pr_status(
+    client: GitHubPRClient,
+    pr_number: int,
+    *,
+    previous_paths: Sequence[str] = (),
+    interval_sec: int = 45,
+    timeout_sec: int = 600,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    monotonic_fn: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    """Poll PR status until both CI and CodeRabbit complete or timeout expires."""
+    start = monotonic_fn()
+    deadline = start + max(0, timeout_sec)
+    while True:
+        report = client.get_pr_status(pr_number, previous_paths=previous_paths)
+        if report.ci_completed and report.cr_completed:
+            payload = report.to_dict()
+            payload["timed_out"] = False
+            return payload
+        now = monotonic_fn()
+        if now >= deadline:
+            payload = report.to_dict()
+            payload["timed_out"] = True
+            return payload
+        remaining = deadline - now
+        sleep_for = min(max(0.0, float(interval_sec)), remaining)
+        if sleep_for <= 0:
+            payload = report.to_dict()
+            payload["timed_out"] = True
+            return payload
+        sleep_fn(sleep_for)
+
+
 def _resolve_pr_number(
     client: GitHubPRClient,
     repo_root: Path,
@@ -1598,6 +1842,38 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     )
     p_status.add_argument("--json", action="store_true", help="Emit JSON output")
 
+    p_watch = sub.add_parser(
+        "watch",
+        help="Poll PR status until CI and CodeRabbit complete or timeout expires",
+    )
+    p_watch.add_argument("--pr", type=int, default=None, help="PR number")
+    p_watch.add_argument("--branch", type=str, default=None, help="Branch name")
+    p_watch.add_argument(
+        "--prev-paths",
+        nargs="*",
+        default=(),
+        help="Previously edited paths for WHACK_A_MOLE detection",
+    )
+    p_watch.add_argument(
+        "--interval",
+        type=int,
+        default=45,
+        help="Polling interval in seconds (default: 45)",
+    )
+    p_watch.add_argument(
+        "--timeout",
+        type=int,
+        default=600,
+        help="Timeout in seconds (default: 600)",
+    )
+
+    p_rerun = sub.add_parser(
+        "rerun-failed",
+        help="Rerun failed, cancelled, or timed-out GitHub Actions workflow jobs for a PR",
+    )
+    p_rerun.add_argument("--pr", type=int, default=None, help="PR number")
+    p_rerun.add_argument("--branch", type=str, default=None, help="Branch name")
+
     p_ensure = sub.add_parser("ensure-pr", help="Create or return open PR for current branch")
     p_ensure.add_argument("--branch", type=str, default=None, help="Head branch")
     p_ensure.add_argument("--base", type=str, default="master", help="Base branch")
@@ -1622,6 +1898,28 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         type=int,
         default=12,
         help="Seconds to wait for coderabbitai[bot] summary comment before fallback mention",
+    )
+
+    p_quota = sub.add_parser(
+        "check-quota",
+        help="Check CodeRabbit OSS review quota availability before pushing",
+    )
+    p_quota.add_argument(
+        "--window",
+        type=int,
+        default=60,
+        help="Rolling window in minutes for OSS review quota (default: 60)",
+    )
+    p_quota.add_argument(
+        "--star-threshold",
+        type=int,
+        default=10,
+        help="Repo star count above which <10-star OSS limits are bypassed (default: 10)",
+    )
+    p_quota.add_argument(
+        "--fail-on-exhausted",
+        action="store_true",
+        help="Exit with code 2 when quota_available is false",
     )
 
     p_merge = sub.add_parser("auto-merge", help="Squash-merge verified green PR and sync master")
@@ -1747,6 +2045,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0
 
+    if args.command == "check-quota":
+        res = check_coderabbit_quota(
+            client,
+            window_minutes=args.window,
+            star_threshold=args.star_threshold,
+        )
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        if args.fail_on_exhausted and not res.get("quota_available", True):
+            return 2
+        return 0
+
     if args.command == "status":
         try:
             pr_num = _resolve_pr_number(client, repo_root, args.pr, args.branch)
@@ -1774,6 +2083,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             for f in report.findings:
                 mark = "RESOLVED" if f.is_resolved else f.bucket
                 print(f"  - [{mark}/{f.severity}] {f.path}:{f.line} — {f.title}")
+        return 0
+
+    if args.command == "watch":
+        pr_num = _resolve_pr_number(client, repo_root, args.pr, args.branch)
+        payload = watch_pr_status(
+            client,
+            pr_num,
+            previous_paths=args.prev_paths,
+            interval_sec=args.interval,
+            timeout_sec=args.timeout,
+        )
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == "rerun-failed":
+        pr_num = _resolve_pr_number(client, repo_root, args.pr, args.branch)
+        res = client.rerun_failed_jobs(pr_num)
+        print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0
 
     if args.command == "auto-merge":

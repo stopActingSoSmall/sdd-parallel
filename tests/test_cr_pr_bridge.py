@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -581,3 +582,290 @@ def test_trigger_review_skips_when_checkbox_already_checked(
     assert res["status"] == "already_triggered"
     assert res["comment_id"] == 9005
     assert not any(c[0] in {"PATCH", "POST"} for c in calls)
+
+
+def test_check_quota_bypasses_when_repo_has_10_or_more_stars(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+
+    def fake_rest(
+        method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> Any:
+        if method == "GET" and path == "/repos/owner/repo":
+            return {"stargazers_count": 10}
+        raise AssertionError(f"Should not query PRs once >=10 stars: {path}")
+
+    monkeypatch.setattr(client, "_rest", fake_rest)
+
+    res = cr_pr_bridge.check_coderabbit_quota(client)
+    assert res["quota_available"] is True
+    assert res["reason"] == "stars_threshold_met"
+    assert res["stargazers_count"] == 10
+
+
+def test_check_quota_detects_rate_limit_comment_reset_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+    now = datetime(2026, 12, 10, 10, 0, 0, tzinfo=UTC)
+
+    def fake_rest(
+        method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> Any:
+        if path == "/repos/owner/repo":
+            return {"stargazers_count": 3}
+        if "/pulls?" in path:
+            return [
+                {
+                    "number": 76,
+                    "updated_at": "2026-12-10T09:50:00Z",
+                    "head": {"sha": "abc123"},
+                }
+            ]
+        if "/issues/76/comments" in path:
+            return [
+                {
+                    "id": 7581266100,
+                    "user": {"login": "coderabbitai[bot]"},
+                    "body": (
+                        "<!-- This is an auto-generated comment: "
+                        "rate limited by coderabbit.ai -->\n"
+                        "**Next included review available in 31 minutes.**"
+                    ),
+                    "updated_at": "2026-12-10T09:50:00Z",
+                }
+            ]
+        if "/check-runs" in path:
+            return {"total_count": 0, "check_runs": []}
+        raise AssertionError(f"Unexpected REST call: {method} {path}")
+
+    monkeypatch.setattr(client, "_rest", fake_rest)
+
+    res = cr_pr_bridge.check_coderabbit_quota(client, now=now)
+    assert res["quota_available"] is False
+    assert res["reason"] == "rate_limit_comment"
+    assert res["retry_after_minutes"] == 21
+    assert res["next_available_at"] == "2026-12-10T10:21:00Z"
+    assert res["source_pr"] == 76
+
+
+def test_check_quota_detects_rolling_window_from_recent_check_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+    now = datetime(2026, 12, 10, 10, 20, 0, tzinfo=UTC)
+
+    def fake_rest(
+        method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> Any:
+        if path == "/repos/owner/repo":
+            return {"stargazers_count": 3}
+        if "/pulls?" in path:
+            return [
+                {
+                    "number": 75,
+                    "updated_at": "2026-12-10T09:55:00Z",
+                    "head": {"sha": "sha75"},
+                }
+            ]
+        if "/issues/75/comments" in path:
+            return []
+        if "/commits/sha75/check-runs" in path:
+            return {
+                "total_count": 1,
+                "check_runs": [
+                    {
+                        "name": "CodeRabbit",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "started_at": "2026-12-10T09:55:00Z",
+                        "app": {"slug": "coderabbitai"},
+                    }
+                ],
+            }
+        raise AssertionError(f"Unexpected REST call: {method} {path}")
+
+    monkeypatch.setattr(client, "_rest", fake_rest)
+
+    res = cr_pr_bridge.check_coderabbit_quota(client, window_minutes=60, now=now)
+    assert res["quota_available"] is False
+    assert res["reason"] == "rolling_window_active"
+    assert res["retry_after_minutes"] == 35
+    assert res["next_available_at"] == "2026-12-10T10:55:00Z"
+
+
+def test_check_quota_available_when_window_elapsed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+    now = datetime(2026, 12, 10, 11, 0, 0, tzinfo=UTC)
+
+    def fake_rest(
+        method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> Any:
+        if path == "/repos/owner/repo":
+            return {"stargazers_count": 3}
+        if "/pulls?" in path:
+            return [
+                {
+                    "number": 75,
+                    "updated_at": "2026-12-10T09:50:00Z",
+                    "head": {"sha": "sha75"},
+                }
+            ]
+        raise AssertionError(f"Unexpected REST call: {method} {path}")
+
+    monkeypatch.setattr(client, "_rest", fake_rest)
+
+    res = cr_pr_bridge.check_coderabbit_quota(client, window_minutes=60, now=now)
+    assert res["quota_available"] is True
+    assert res["reason"] == "window_clear"
+    assert res["retry_after_seconds"] == 0
+
+
+def test_rerun_failed_jobs_reruns_cancelled_and_failed_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+    rerun_calls: list[str] = []
+
+    def fake_rest(
+        method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> Any:
+        if method == "GET" and path == "/repos/owner/repo/pulls/77":
+            return {"number": 77, "head": {"sha": "deadbeef77", "ref": "feat/test"}}
+        runs_path = "/repos/owner/repo/actions/runs?head_sha=deadbeef77&per_page=100"
+        if method == "GET" and path == runs_path:
+            return {
+                "workflow_runs": [
+                    {
+                        "id": 1001,
+                        "name": "Verify (ubuntu-latest)",
+                        "status": "completed",
+                        "conclusion": "success",
+                    },
+                    {
+                        "id": 1002,
+                        "name": "Verify (macos-latest)",
+                        "status": "completed",
+                        "conclusion": "cancelled",
+                    },
+                    {
+                        "id": 1003,
+                        "name": "Verify (windows-latest)",
+                        "status": "completed",
+                        "conclusion": "timed_out",
+                    },
+                ]
+            }
+        if method == "POST" and path.endswith("/rerun-failed-jobs"):
+            rerun_calls.append(path)
+            return {}
+        raise AssertionError(f"Unexpected REST call: {method} {path}")
+
+    monkeypatch.setattr(client, "_rest", fake_rest)
+
+    res = client.rerun_failed_jobs(77)
+    assert res["pr_number"] == 77
+    assert res["head_sha"] == "deadbeef77"
+    assert res["rerun_run_ids"] == [1002, 1003]
+    assert res["count"] == 2
+    assert rerun_calls == [
+        "/repos/owner/repo/actions/runs/1002/rerun-failed-jobs",
+        "/repos/owner/repo/actions/runs/1003/rerun-failed-jobs",
+    ]
+
+
+def _make_status_report(
+    *, ci_completed: bool, cr_completed: bool, ci_passed: bool = True
+) -> cr_pr_bridge.PRStatusReport:
+    return cr_pr_bridge.PRStatusReport(
+        pr_number=78,
+        head_branch="feat/cr-quota-gate",
+        base_branch="master",
+        head_sha="abc123",
+        state="open",
+        draft=False,
+        mergeable_state="clean",
+        ci_completed=ci_completed,
+        ci_passed=ci_passed,
+        cr_completed=cr_completed,
+        round_num=1,
+        checks=[],
+        findings=[],
+        unresolved_blockers=0,
+        whack_a_mole_paths=[],
+        ready_to_merge=ci_completed and ci_passed and cr_completed,
+    )
+
+
+def test_watch_pr_status_exits_early_when_ci_and_cr_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+    polls = iter(
+        [
+            _make_status_report(ci_completed=False, cr_completed=False),
+            _make_status_report(ci_completed=True, cr_completed=False),
+            _make_status_report(ci_completed=True, cr_completed=True),
+        ]
+    )
+    monkeypatch.setattr(
+        client,
+        "get_pr_status",
+        lambda pr_number, previous_paths=(): next(polls),
+    )
+
+    clock = {"now": 0.0}
+    sleeps: list[float] = []
+
+    def fake_sleep(sec: float) -> None:
+        sleeps.append(sec)
+        clock["now"] += sec
+
+    res = cr_pr_bridge.watch_pr_status(
+        client,
+        78,
+        interval_sec=45,
+        timeout_sec=600,
+        sleep_fn=fake_sleep,
+        monotonic_fn=lambda: clock["now"],
+    )
+    assert res["timed_out"] is False
+    assert res["ci_completed"] is True
+    assert res["cr_completed"] is True
+    assert res["ready_to_merge"] is True
+    assert sleeps == [45.0, 45.0]
+
+
+def test_watch_pr_status_exits_on_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = cr_pr_bridge.GitHubPRClient("owner", "repo", "tok")
+    monkeypatch.setattr(
+        client,
+        "get_pr_status",
+        lambda pr_number, previous_paths=(): _make_status_report(
+            ci_completed=True, cr_completed=False
+        ),
+    )
+
+    clock = {"now": 0.0}
+    sleeps: list[float] = []
+
+    def fake_sleep(sec: float) -> None:
+        sleeps.append(sec)
+        clock["now"] += sec
+
+    res = cr_pr_bridge.watch_pr_status(
+        client,
+        78,
+        interval_sec=45,
+        timeout_sec=100,
+        sleep_fn=fake_sleep,
+        monotonic_fn=lambda: clock["now"],
+    )
+    assert res["timed_out"] is True
+    assert res["cr_completed"] is False
+    assert sleeps == [45.0, 45.0, 10.0]
