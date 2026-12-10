@@ -13,6 +13,7 @@ from sdd_parallel.models import EffortTier
 from sdd_parallel.plugin_installer import (
     _build_guard_hook_command,
     configure_claude_settings,
+    ensure_claude_folder_trust,
     install_plugin,
 )
 
@@ -86,11 +87,13 @@ def _build_claude_env(effort: EffortTier, worktree_path: Path) -> dict[str, str]
         "CLAUDE_CODE_SUBAGENT_EFFORT": effort.value,
         "CLAUDE_CODE_PLUGIN_DIR_WATCH": "0",
         "CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND": "1",
+        "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1",
     }
 
 
 def _provision_claude_worktree(worktree_path: Path) -> tuple[str, ...]:
     configure_claude_settings(worktree_path)
+    ensure_claude_folder_trust(worktree_path)
     return (".claude/", ".claude/settings.local.json")
 
 
@@ -265,6 +268,9 @@ def _validate_claude_contract(tmp_dir: Path) -> list[str]:
             errors.append("Claude permissions.blockWritesOutsideWorkingDirectories must be True")
         if perms.get("denyInsteadOfPrompting") is not True:
             errors.append("Claude permissions.denyInsteadOfPrompting must be True")
+        allow_list = perms.get("allow")
+        if not isinstance(allow_list, list) or "Bash(mv *)" not in allow_list:
+            errors.append("Claude permissions.allow must include 'Bash(mv *)'")
 
     sandbox = data.get("sandbox")
     if not isinstance(sandbox, dict) or sandbox.get("autoAllowBashIfSandboxed") is not True:
