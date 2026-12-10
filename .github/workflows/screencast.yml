@@ -34,7 +34,7 @@ jobs:
           git config --global user.name "SDD-Parallel VHS Bot"
 
       - name: Render VHS Tape
-        uses: charmbracelet/vhs-action@v2
+        uses: charmbracelet/vhs-action@v3
         with:
           path: assets/demo.tape
 
