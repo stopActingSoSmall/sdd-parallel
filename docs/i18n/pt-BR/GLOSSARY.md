@@ -82,7 +82,7 @@ Uma condição verificada estaticamente que comprova que as alterações na **Wr
 _Avoid_: line-level scope, function lock
 
 **Symbol Linking**:
-Resolução estática de nomes de classes, funções ou símbolos de módulos mencionados na especificação de um **TaskNode** para caminhos de arquivos do repositório: se a **Write Surface** da tarefa estiver vazia, os arquivos resolvidos expandem sua **Write Surface**; se sua **Write Surface** já estiver explicitamente definida, os símbolos referenciados adicionalmente são incluídos apenas no seu **Impact Radius** para evitar falsa serialização.
+Resolução estática de nomes de classes, funções/métodos e constantes em maiúsculas filtradas mencionados na especificação de um **TaskNode** para caminhos de arquivos do repositório, com poda de ambiguidade; opera estritamente em modo Impact-Only, adiciona arquivos apenas ao **Impact Radius**, nunca altera a **Write Surface** e gera sugestões de caminhos fora de **Spine File** quando a **Write Surface** está vazia (verificado por **Wave** antes do provisionamento do **Track Slot**).
 _Avoid_: fuzzy matching, text search
 
 **Impact Radius**:
@@ -233,7 +233,7 @@ _Avoid_: telemetry log, trace dump
 
 - Um repositório pode conter artefatos de múltiplos **SDD Kit**; o núcleo ativa um **SDD Kit** e emite diagnósticos de coexistência para quaisquer diretórios de **SDD Kit** inativos.
 - Um **SDD Kit** é conectado por exatamente um **Kit Adapter**, que traduz seus artefatos em unidades **TaskNode** agrupadas por **Epic**, identifica seus arquivos **Status Tracker** e protege seus arquivos **Protected Contract**.
-- Todo **TaskNode** declara um **TaskStatus**, uma **Write Surface**, uma **Read Surface** e **TaskStructuralSignals**; **Symbol Linking** expande sua **Write Surface** quando vazia ou preenche seu **Impact Radius** quando a **Write Surface** já está definida.
+- Todo **TaskNode** declara um **TaskStatus**, uma **Write Surface**, uma **Read Surface** e **TaskStructuralSignals**; **Symbol Linking** preenche apenas seu **Impact Radius** (sem jamais alterar a **Write Surface**) e emite sugestões quando a **Write Surface** está vazia, com verificação por **Wave** antes do provisionamento do **Track Slot**.
 - Todo arquivo do repositório recebe um **FileRole** (**Spine File**, **Additive Registry** ou **Standard Module**), e diretórios sequenciais ordenados são agrupados como um **Spine Bucket**.
 - Conjuntos sobrepostos de **Write Surface** produzem uma **Type-1 Collision**, salvo quando isolados por **Additive Registry** ou **Intra-File Function Isolation**; interações semânticas envolvendo **Impact Radius**, **Spine Bucket**, **Namespace Token** ou **TaskIntentVector** produzem uma **Type-2 Collision**.
 - Toda dependência, **Type-1 Collision** e **Type-2 Collision** pré-plano (incluindo aquelas previstas por um **Intent Collision Classifier**) torna-se uma **ConflictEdge** no **WavePlan**.
@@ -251,10 +251,10 @@ _Avoid_: telemetry log, trace dump
 ### 1. Ingestão multikit, contratos e vinculação de símbolos
 
 > **Desenvolvedor:** "Este repositório ainda tem artefatos antigos de um **SDD Kit**, enquanto o roadmap ativo vive em outro **SDD Kit**. E as descrições dos novos **TaskNode** não listam caminhos de arquivos — apenas nomes de classes."
-> **Especialista do domínio:** "O núcleo detecta ambos, ativa apenas o **SDD Kit** com unidades **TaskNode** inacabadas e emite um aviso sobre a coexistência. O respectivo **Kit Adapter** carrega as tarefas e o **Symbol Linking** resolve esses nomes de classes para dentro da **Write Surface** vazia."
+> **Especialista do domínio:** "O núcleo detecta ambos, ativa apenas o **SDD Kit** com unidades **TaskNode** inacabadas e emite um aviso sobre a coexistência. O respectivo **Kit Adapter** carrega as tarefas e o **Symbol Linking** coloca esses caminhos apenas no **Impact Radius**, emitindo sugestões para a **Write Surface** vazia antes do provisionamento do **Track Slot**."
 >
 > **Desenvolvedor:** "Espere — e se um **TaskNode** já tiver uma **Write Surface** explícita, e seu texto também mencionar uma classe de modelo de dados central vinda de um **Spine File**?"
-> **Especialista do domínio:** "Como sua **Write Surface** já está preenchida, o **Symbol Linking** coloca esse **Spine File** referenciado indiretamente no **Impact Radius** em vez da **Write Surface**, evitando falsa serialização. E lembre-se: enquanto o **Status Tracker** é reconciliado conforme as regras do **SDD Kit**, o **Protected Contract** do **Epic** permanece bloqueado apenas para leitura durante toda a **Wave**."
+> **Especialista do domínio:** "Como o **Symbol Linking** nunca altera a **Write Surface**, esse **Spine File** referenciado indiretamente vai estritamente para o **Impact Radius** em vez da **Write Surface**, evitando um **ConflictEdge** falso. E lembre-se: enquanto o **Status Tracker** é reconciliado conforme as regras do **SDD Kit**, o **Protected Contract** do **Epic** permanece bloqueado apenas para leitura durante toda a **Wave**."
 
 ### 2. Planejamento de colisões sem sobreposição de arquivos
 

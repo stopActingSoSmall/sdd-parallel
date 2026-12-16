@@ -99,7 +99,7 @@ Code: `SDDAdapterProtocol.get_forbidden_files`, `LockManifest.forbidden_files` (
 | **Type-2 Collision** | Класс конфликта | Нет (сливается чисто, ломает семантику) | Семантическое пересечение по классам A–H (**Impact Radius**, **Spine Bucket**, **Namespace Token**, **TaskIntentVector**) | **ConflictEdge** или блок на **Pre-Merge AST Diff Gate** |
 | **Impact Radius** | Множество модулей | — | Зависимые модули в графе вызовов/импортов вокруг **Write Surface** | Пересечение с чужой **Write Surface** даёт **Type-2 Collision** |
 | **Namespace Token** | Идентификатор интерфейса | — | Общий CLI-флаг, переменная окружения или HTTP-маршрут | Совпадение даёт **Type-2 Collision** (**ненаправленное ConflictEdge**) |
-| **Symbol Linking** | Статический резолвер | — | Сопоставляет имена символов из спеки с путями файлов | Заполняет пустую **Write Surface**, иначе дополняет **Impact Radius** |
+| **Symbol Linking** | Статический резолвер | — | Сопоставляет имена классов, функций и отфильтрованных констант из спеки с путями файлов | Добавляет пути только в **Impact Radius**; выдаёт рекомендации при пустой **Write Surface** |
 
 **FileRole**:
 Архитектурная классификация файла репозитория — **Spine File**, **Additive Registry** или **Standard Module**, — определяющая допустимость его включения в **Write Surface** нескольких **TaskNode** **в одной Wave**.
@@ -137,10 +137,10 @@ _Avoid_: line-level scope, function lock
 Code: `ASTHotspotScanner.are_functions_isolated`, `BSPWaveScheduler._has_isolated_function_scope`
 
 **Symbol Linking**:
-Статическое разрешение имён классов, функций и модулей, упомянутых в спецификации **TaskNode**, в пути к файлам репозитория.
-Rule: Найденные файлы дополняют пустую **Write Surface**, а при уже явно заданной **Write Surface** попадают только в **Impact Radius** во избежание ложного **ConflictEdge**.
+Статическое разрешение имён классов, функций/методов и отфильтрованных констант в верхнем регистре, упомянутых в спецификации **TaskNode**, в пути к файлам репозитория с отсечением неоднозначных символов.
+Rule: Работая строго в режиме Impact-Only, добавляет найденные файлы только в **Impact Radius**, никогда не изменяет **Write Surface** и формирует рекомендательные подсказки путей вне **Spine File** при пустой **Write Surface** (контролируется по каждой **Wave** до подготовки **Track Slot**).
 _Avoid_: fuzzy matching, text search
-Code: `ASTHotspotScanner.link_tasks`, `ASTHotspotScanner.resolve_symbols_in_text`
+Code: `ASTHotspotScanner.link_tasks`, `ASTHotspotScanner.resolve_symbols_in_text`, `TaskNode.suggested_write_files`
 
 **Impact Radius**:
 Множество модулей репозитория в окрестности графа вызовов и импортов вокруг **Write Surface** конкретного **TaskNode**, которые могут быть семантически затронуты его изменениями.
@@ -368,7 +368,7 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 
 - В одном репозитории могут сосуществовать артефакты нескольких **SDD Kit**; ядро активирует один **SDD Kit** и выдаёт диагностику о сосуществовании остальных.
 - Каждый **SDD Kit** обслуживается ровно одним **Kit Adapter**, который переводит его артефакты в **TaskNode** (сгруппированные по **Epic**), определяет его **Status Tracker** и защищает его **Protected Contract**.
-- Каждый **TaskNode** обладает **TaskStatus**, **Write Surface**, **Read Surface** и **TaskStructuralSignals**; **Symbol Linking** расширяет его **Write Surface**, если она пуста, либо дополняет **Impact Radius**, если **Write Surface** уже задана явно.
+- Каждый **TaskNode** обладает **TaskStatus**, **Write Surface**, **Read Surface** и **TaskStructuralSignals**; **Symbol Linking** дополняет только его **Impact Radius** (не изменяя **Write Surface**) и выдаёт рекомендации при пустой **Write Surface**, контролируемой по каждой **Wave** до подготовки **Track Slot**.
 - Каждый файл репозитория получает **FileRole** (**Spine File**, **Additive Registry** или **Standard Module**), а каталоги последовательных артефактов объединяются в **Spine Bucket**.
 - **TaskNode** с общим **Spine File** или **Spine Bucket** в **Write Surface** идут **в разных Wave в заданном порядке** через **направленное ConflictEdge**; **TaskNode** с общим **Standard Module** идут **в разных Wave** через **ненаправленное ConflictEdge** (**Type-1 Collision**), если не выполняется **Intra-File Function Isolation**; **TaskNode** с общим **Additive Registry** могут идти **в одной Wave**.
 - Семантические пересечения по **Impact Radius**, **Namespace Token** или **TaskIntentVector** порождают **Type-2 Collision** и ставят задачи **в разных Wave** через **ненаправленное ConflictEdge** (включая предсказания **Intent Collision Classifier**).
@@ -386,10 +386,10 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 ### 1. Многокитовость, контракты и связывание символов
 
 > **Разработчик:** «В репозитории остались старые артефакты одного **SDD Kit**, а актуальные задачи ведутся в другом **SDD Kit**. К тому же в описаниях новых **TaskNode** вообще нет путей к файлам — только названия классов».
-> **Эксперт домена:** «Ядро обнаружит оба **SDD Kit**, активирует только тот, где есть незавершённые **TaskNode**, и выдаст диагностику о сосуществовании. Его **Kit Adapter** загрузит задачи, а **Symbol Linking** преобразует имена классов в пути внутри пустой **Write Surface**».
+> **Эксперт домена:** «Ядро обнаружит оба **SDD Kit**, активирует только тот, где есть незавершённые **TaskNode**, и выдаст диагностику о сосуществовании. Его **Kit Adapter** загрузит задачи, а **Symbol Linking** поместит найденные пути только в **Impact Radius** и выдаст рекомендательные подсказки для пустой **Write Surface**, чтобы разработчик явно указал файлы до подготовки **Track Slot**».
 >
 > **Разработчик:** «Подожди, а если у **TaskNode** уже явно задана **Write Surface**, и при этом текст упоминает базовую модель данных из **Spine File**?»
-> **Эксперт домена:** «Поскольку **Write Surface** уже заполнена, **Symbol Linking** добавит косвенно упомянутый **Spine File** только в **Impact Radius**, не создавая ложного **ConflictEdge**. И помни: пока **Status Tracker** сверяется по правилам **SDD Kit**, общий **Protected Contract** для **Epic** заблокирован (**только чтение**) **во время Wave**».
+> **Эксперт домена:** «Поскольку **Symbol Linking** никогда не изменяет **Write Surface**, косвенно упомянутый **Spine File** попадёт строго в **Impact Radius**, не создавая ложного **ConflictEdge**. И помни: пока **Status Tracker** сверяется по правилам **SDD Kit**, общий **Protected Contract** для **Epic** заблокирован (**только чтение**) **во время Wave**».
 
 ### 2. Планирование коллизий без пересечения файлов
 

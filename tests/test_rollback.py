@@ -321,7 +321,9 @@ def test_abort_wave_fixed_slots_reports_reset_branches(tmp_path: Path) -> None:
     )
 
     wm = WorktreeManager(tmp_path, fixed_slots=True)
-    wt_a, wt_b = wm.prepare_wave(plan, wave_number=1, headless=True)
+    wt_a, wt_b = wm.prepare_wave(
+        plan, wave_number=1, headless=True, allow_empty_write_surface=True
+    )
 
     # Simulate worker commit inside track-a slot
     (wt_a / "src" / "main.py").write_text("x = 99\n", encoding="utf-8")

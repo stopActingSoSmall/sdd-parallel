@@ -1379,10 +1379,29 @@ def test_symbol_only_task_links_and_computes_semantic_impact_in_cli_and_schedule
 
     _scheduler, tasks, plan = _compute_repo_plan(tmp_path, max_tracks=2, kit="spec-kit")
     t2 = next(t for t in tasks if t.id == "T002")
-    assert "src/bench_app/auth.py" in t2.write_files
-    assert "src/bench_app/api.py" in t2.impact_files
-    assert any(e.conflict_type == ConflictType.SEMANTIC_COLLISION for e in plan.edges)
-    assert len(plan.waves) == 2
+    assert t2.write_files == []
+    assert "src/bench_app/auth.py" in t2.impact_files
+    assert "src/bench_app/auth.py" in t2.suggested_write_files
+    assert any(
+        d.code == "UNBOUND_WRITE_SURFACE"
+        and d.task_id == "T002"
+        and "src/bench_app/auth.py" in d.suggested_write_files
+        for d in plan.diagnostics
+    )
+
+    # Explicit write_files computes api.py impact -> SEMANTIC_COLLISION
+    (spec_dir / "tasks.md").write_text(
+        "# Tasks\n"
+        "- [ ] T001 [P] Update HTTP handler in `src/bench_app/api.py`\n"
+        "- [ ] T002 [P] Refactor `verify_session_token` in `src/bench_app/auth.py`\n",
+        encoding="utf-8",
+    )
+    _scheduler2, tasks2, plan2 = _compute_repo_plan(tmp_path, max_tracks=2, kit="spec-kit")
+    t2_explicit = next(t for t in tasks2 if t.id == "T002")
+    assert "src/bench_app/auth.py" in t2_explicit.write_files
+    assert "src/bench_app/api.py" in t2_explicit.impact_files
+    assert any(e.conflict_type == ConflictType.SEMANTIC_COLLISION for e in plan2.edges)
+    assert len(plan2.waves) == 2
 
 
 def test_openspec_x_prefixed_vendor_keys_in_openspec_yaml(tmp_path: Path) -> None:

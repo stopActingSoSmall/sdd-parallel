@@ -30,6 +30,8 @@ from sdd_parallel.models import (
     Wave,
     WavePlan,
     WaveTrack,
+    is_non_code_write_scope,
+    is_read_only_write_scope,
 )
 from sdd_parallel.registry_merger import (
     is_python_registry_candidate,
@@ -66,6 +68,10 @@ _IGNORED_WORKTREE_EXACT = {
     "node_modules",
     ".cache",
 }
+
+
+class UnboundWriteSurfaceError(ValueError):
+    """Raised when prepare_wave targets a wave containing tasks with an empty Write Surface."""
 
 
 def _is_ignored_worktree_artifact(norm_path: str) -> bool:
@@ -738,6 +744,7 @@ class WorktreeManager:
         all_spine_files: Iterable[str] = (),
         extra_forbidden_files: Mapping[str, str] | None = None,
         adapter: SDDAdapterProtocol | None = None,
+        tasks_by_id: Mapping[str, TaskNode] | None = None,
     ) -> LockManifest:
         """Build .parallel-lock.json manifest for a specific track in a wave."""
         wt_resolved = (
@@ -780,13 +787,28 @@ class WorktreeManager:
                 if norm_extra not in forbidden:
                     forbidden[norm_extra] = reason
 
-        allowed_globs = [
-            *track.exclusive_write_files,
-            *track.additive_shared_files,
-            "tests/**",
-            ".tmp/**",
-            *adapter.get_allowed_write_globs(track),
-        ]
+        all_read_only = False
+        if (
+            tasks_by_id is not None
+            and track.task_ids
+            and all(tid in tasks_by_id for tid in track.task_ids)
+        ):
+            all_read_only = all(
+                is_read_only_write_scope(tasks_by_id[tid]) for tid in track.task_ids
+            )
+        elif track.execution_mode.strip().lower().replace("_", "-") == "read-only":
+            all_read_only = True
+
+        if all_read_only:
+            allowed_globs: list[str] = []
+        else:
+            allowed_globs = [
+                *track.exclusive_write_files,
+                *track.additive_shared_files,
+                "tests/**",
+                ".tmp/**",
+                *adapter.get_allowed_write_globs(track),
+            ]
 
         env_vars = adapter.get_track_env_vars(track)
 
@@ -1086,11 +1108,62 @@ class WorktreeManager:
         headless: bool = False,
         dry_run: bool = False,
         extra_forbidden_files: Mapping[str, str] | None = None,
+        allow_empty_write_surface: bool = False,
     ) -> list[Path]:
         """Provision git worktrees and inject boundary contracts for all tracks in `wave_number`."""
         target_wave = next((w for w in plan.waves if w.wave_number == wave_number), None)
         if target_wave is None:
             raise ValueError(f"Wave {wave_number} not found in plan")
+
+        if not allow_empty_write_surface:
+            target_task_ids = set(target_wave.all_task_ids)
+            task_map = {t.id: t for t in plan.tasks}
+            diag_suggestions: dict[str, tuple[str, ...]] = {
+                d.task_id: d.suggested_write_files
+                for d in plan.diagnostics
+                if d.code == "UNBOUND_WRITE_SURFACE"
+                and d.wave_id == wave_number
+                and d.task_id in target_task_ids
+            }
+            offending: list[tuple[str, tuple[str, ...]]] = []
+            seen_ids: set[str] = set()
+            for track in target_wave.tracks:
+                track_mode = track.execution_mode.strip().lower().replace("_", "-")
+                for tid in track.task_ids:
+                    if tid in seen_ids:
+                        continue
+                    task = task_map.get(tid)
+                    if task is not None:
+                        if (
+                            task.status != TaskStatus.DONE
+                            and not task.write_files
+                            and not is_non_code_write_scope(task)
+                        ):
+                            sug = tuple(task.suggested_write_files) or diag_suggestions.get(tid, ())
+                            offending.append((tid, sug))
+                            seen_ids.add(tid)
+                    elif tid in diag_suggestions:
+                        offending.append((tid, diag_suggestions[tid]))
+                        seen_ids.add(tid)
+                    elif (
+                        not track.exclusive_write_files
+                        and not track.additive_shared_files
+                        and track_mode not in {"tests-only", "read-only"}
+                    ):
+                        offending.append((tid, ()))
+                        seen_ids.add(tid)
+
+            if offending:
+                details = "; ".join(
+                    f"{tid} (suggested: {', '.join(sug) if sug else 'none'})"
+                    for tid, sug in offending
+                )
+                raise UnboundWriteSurfaceError(
+                    f"UNBOUND_WRITE_SURFACE: Cannot prepare Wave {wave_number}; "
+                    f"task(s) have empty Write Surface: {details}. "
+                    "Declare explicit write_files, mark as tests-only/read-only, "
+                    "or pass --allow-empty-write-surface."
+                )
 
         _, adapter = get_adapter(self.repo_root, kit=plan.sdd_kit)
         extra_forbid = dict(extra_forbidden_files or {})
@@ -1157,6 +1230,7 @@ class WorktreeManager:
                 all_spine_files=plan.spine_files,
                 extra_forbidden_files=extra_forbid,
                 adapter=adapter,
+                tasks_by_id={t.id: t for t in plan.tasks},
             )
             self.inject_track_boundary(
                 worktree_path=wt_path,
@@ -1302,6 +1376,7 @@ class WorktreeManager:
             worktree_path=wt_resolved,
             all_spine_files=plan.spine_files,
             adapter=adapter,
+            tasks_by_id={t.id: t for t in plan.tasks},
         )
         self.inject_track_boundary(
             worktree_path=wt_resolved,
@@ -1544,6 +1619,7 @@ class WorktreeManager:
                 worktree_path=probe_root,
                 all_spine_files=plan.spine_files,
                 adapter=adapter,
+                tasks_by_id={t.id: t for t in plan.tasks},
             )
 
             # 0. Lifecycle hook: pre_verify
@@ -1604,9 +1680,14 @@ class WorktreeManager:
                                 f"Wave {wave_number} / {track.track_id}: working tree has modified "
                                 f"forbidden file '{norm_f}': {lock.forbidden_files[norm_f]}"
                             )
+                        elif not lock.allowed_write_globs:
+                            violations.append(
+                                f"Wave {wave_number} / {track.track_id}: working tree "
+                                f"file '{norm_f}' blocked due to empty Allowed Write Scope "
+                                "(fail-closed)"
+                            )
                         elif (
-                            lock.allowed_write_globs
-                            and not _matches_any_glob(norm_f, lock.allowed_write_globs)
+                            not _matches_any_glob(norm_f, lock.allowed_write_globs)
                             and norm_f not in lock.additive_shared_files
                         ):
                             violations.append(
@@ -1656,9 +1737,13 @@ class WorktreeManager:
                                 f"Wave {wave_number} / {track.track_id}: committed changes "
                                 f"in forbidden file '{norm_d}': {lock.forbidden_files[norm_d]}"
                             )
+                        elif not lock.allowed_write_globs:
+                            violations.append(
+                                f"Wave {wave_number} / {track.track_id}: committed file '{norm_d}' "
+                                "blocked due to empty Allowed Write Scope (fail-closed)"
+                            )
                         elif (
-                            lock.allowed_write_globs
-                            and not _matches_any_glob(norm_d, lock.allowed_write_globs)
+                            not _matches_any_glob(norm_d, lock.allowed_write_globs)
                             and norm_d not in lock.additive_shared_files
                         ):
                             violations.append(

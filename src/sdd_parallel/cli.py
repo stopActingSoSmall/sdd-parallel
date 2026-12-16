@@ -56,6 +56,7 @@ from sdd_parallel.status_merger import (
 )
 from sdd_parallel.worktree import (
     LIFORollbackViolationError,
+    UnboundWriteSurfaceError,
     WorktreeManager,
     WorktreeRollbackManager,
     clear_all_barrier_feedback,
@@ -138,6 +139,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_prep.add_argument(
         "--dry-run", action="store_true", help="Print worktree paths without git add"
+    )
+    p_prep.add_argument(
+        "--allow-empty-write-surface",
+        action="store_true",
+        help="Allow preparing a wave even if tasks have an empty Write Surface",
     )
 
     # claim-track
@@ -619,8 +625,12 @@ def _compute_repo_plan(
     tasks = adapter.load_tasks(include_done=include_done, plan_source=plan_source)
     scanner.link_tasks(tasks)
     for task in tasks:
-        if task.write_files and not task.impact_files:
-            task.impact_files = sorted(crg.compute_impact_files(task.write_files))
+        if task.write_files:
+            merged_impact = set(task.impact_files) | set(
+                crg.compute_impact_files(task.write_files)
+            )
+            merged_impact.difference_update(task.write_files)
+            task.impact_files = sorted(merged_impact)
 
     blockers = adapter.check_wave_zero_blockers()
     scheduler = BSPWaveScheduler(
@@ -680,7 +690,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return _run_cli(args)
-    except AmbiguousMultiKitError as exc:
+    except (AmbiguousMultiKitError, UnboundWriteSurfaceError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -739,6 +749,17 @@ def _run_cli(args: argparse.Namespace) -> int:
             )
         for warn in diagnose_multi_kit_coexistence(repo_root, plan.sdd_kit):
             print(f"[NOTE] {warn}", file=sys.stderr)
+        for diag in plan.diagnostics:
+            sug = (
+                f" | suggested: {', '.join(diag.suggested_write_files)}"
+                if diag.suggested_write_files
+                else ""
+            )
+            print(
+                f"[DIAGNOSTIC] {diag.code} (Wave {diag.wave_id}, task {diag.task_id}): "
+                f"{diag.message}{sug}",
+                file=sys.stderr,
+            )
         print(md_text)
         return 0
 
@@ -788,6 +809,7 @@ def _run_cli(args: argparse.Namespace) -> int:
             wave_number=args.wave,
             headless=args.headless,
             dry_run=args.dry_run,
+            allow_empty_write_surface=getattr(args, "allow_empty_write_surface", False),
         )
         print(
             json.dumps(

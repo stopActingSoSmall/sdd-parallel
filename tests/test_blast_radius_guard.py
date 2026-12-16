@@ -758,3 +758,61 @@ def test_guard_blocks_indented_patch_sibling_worktree_and_notebook_edit(tmp_path
     )
     assert d_nb.decision == "deny"
     assert "Locked by sibling track-b" in (d_nb.reason or "")
+
+
+def test_guard_fails_closed_on_empty_allowed_write_globs(tmp_path: Path) -> None:
+    """Empty allowed_write_globs must deny all file edits and mutating shell commands."""
+    wt_empty = tmp_path / "wt-empty"
+    wt_empty.mkdir(parents=True)
+    lock = LockManifest(
+        wave_id=1,
+        track_id="track-a",
+        stories=["1-1"],
+        repo_root=tmp_path.as_posix(),
+        worktree_root=wt_empty.as_posix(),
+        allowed_write_globs=[],
+        additive_shared_files=[],
+        forbidden_files={},
+    )
+    (wt_empty / ".parallel-lock.json").write_text(
+        json.dumps(lock.to_dict(), indent=2), encoding="utf-8"
+    )
+
+    d_file = evaluate_tool_access(
+        tool_name="write_to_file",
+        tool_input={"TargetFile": str(wt_empty / "src" / "a.py")},
+        cwd=wt_empty,
+    )
+    assert d_file.decision == "deny"
+    assert "empty Allowed Write Scope (fail-closed)" in (d_file.reason or "")
+
+    d_redirect = evaluate_tool_access(
+        tool_name="Bash",
+        tool_input={"command": "echo x > src/a.py"},
+        cwd=wt_empty,
+    )
+    assert d_redirect.decision == "deny"
+    assert "empty Allowed Write Scope (fail-closed)" in (d_redirect.reason or "")
+
+    d_rm = evaluate_tool_access(
+        tool_name="Bash",
+        tool_input={"command": "rm src/a.py"},
+        cwd=wt_empty,
+    )
+    assert d_rm.decision == "deny"
+    assert "empty Allowed Write Scope (fail-closed)" in (d_rm.reason or "")
+
+    d_sed = evaluate_tool_access(
+        tool_name="Bash",
+        tool_input={"command": "sed -i 's/a/b/' src/a.py"},
+        cwd=wt_empty,
+    )
+    assert d_sed.decision == "deny"
+    assert "empty Allowed Write Scope (fail-closed)" in (d_sed.reason or "")
+
+    d_readonly = evaluate_tool_access(
+        tool_name="Bash",
+        tool_input={"command": "pytest -q"},
+        cwd=wt_empty,
+    )
+    assert d_readonly.decision == "allow"

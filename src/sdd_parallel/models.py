@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fnmatch
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -252,6 +253,7 @@ class TaskNode:
     structural_signals: TaskStructuralSignals | None = None
     model_override: str | None = None
     execution_mode: str = "NORMAL"
+    suggested_write_files: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -274,6 +276,7 @@ class TaskNode:
             ),
             "model_override": self.model_override,
             "execution_mode": self.execution_mode,
+            "suggested_write_files": list(self.suggested_write_files),
         }
 
     @classmethod
@@ -303,6 +306,67 @@ class TaskNode:
             structural_signals=signals,
             model_override=str(model_val) if model_val is not None else None,
             execution_mode=str(data.get("execution_mode", "NORMAL")),
+            suggested_write_files=[str(f) for f in data.get("suggested_write_files", [])],
+        )
+
+
+_READ_ONLY_TITLE_RE = re.compile(r"(?i)\[read-only\]")
+_TESTS_ONLY_TITLE_RE = re.compile(r"(?i)\[tests-only\]")
+_READ_ONLY_DIRECTIVE_RE = re.compile(r"(?im)^\s*write[-_ ]?scope\s*:\s*read-only\b")
+_TESTS_ONLY_DIRECTIVE_RE = re.compile(r"(?im)^\s*write[-_ ]?scope\s*:\s*tests-only\b")
+
+
+def is_read_only_write_scope(task: TaskNode) -> bool:
+    """Return True if task is explicitly marked as read-only."""
+    norm_mode = task.execution_mode.strip().lower().replace("_", "-")
+    if norm_mode == "read-only":
+        return True
+    if _READ_ONLY_TITLE_RE.search(task.title):
+        return True
+    return bool(_READ_ONLY_DIRECTIVE_RE.search(task.description))
+
+
+def is_non_code_write_scope(task: TaskNode) -> bool:
+    """Return True if task is explicitly marked as tests-only or read-only."""
+    if is_read_only_write_scope(task):
+        return True
+    norm_mode = task.execution_mode.strip().lower().replace("_", "-")
+    if norm_mode == "tests-only":
+        return True
+    if _TESTS_ONLY_TITLE_RE.search(task.title):
+        return True
+    return bool(_TESTS_ONLY_DIRECTIVE_RE.search(task.description))
+
+
+@dataclass(slots=True, frozen=True)
+class PlanDiagnostic:
+    """Structured diagnostic entry emitted during wave planning."""
+
+    code: str
+    task_id: str
+    wave_id: int
+    message: str
+    suggested_write_files: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "code": self.code,
+            "task_id": self.task_id,
+            "wave_id": self.wave_id,
+            "message": self.message,
+            "suggested_write_files": list(self.suggested_write_files),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> PlanDiagnostic:
+        return cls(
+            code=str(data["code"]),
+            task_id=str(data["task_id"]),
+            wave_id=int(data["wave_id"]),
+            message=str(data.get("message", "")),
+            suggested_write_files=tuple(
+                str(f) for f in data.get("suggested_write_files", ())
+            ),
         )
 
 
@@ -420,6 +484,7 @@ class WavePlan:
     spine_files: list[str] = field(default_factory=list)
     additive_registries: list[str] = field(default_factory=list)
     tasks: list[TaskNode] = field(default_factory=list)
+    diagnostics: list[PlanDiagnostic] = field(default_factory=list)
 
     @property
     def scheduled_task_ids(self) -> list[str]:
@@ -434,6 +499,7 @@ class WavePlan:
             "tasks": [t.to_dict() for t in self.tasks],
             "waves": [w.to_dict() for w in self.waves],
             "edges": [e.to_dict() for e in self.edges],
+            "diagnostics": [d.to_dict() for d in self.diagnostics],
         }
 
     @classmethod
@@ -446,6 +512,11 @@ class WavePlan:
             spine_files=[str(f) for f in data.get("spine_files", [])],
             additive_registries=[str(r) for r in data.get("additive_registries", [])],
             tasks=[TaskNode.from_dict(t) for t in data.get("tasks", [])],
+            diagnostics=[
+                PlanDiagnostic.from_dict(d)
+                for d in data.get("diagnostics", [])
+                if isinstance(d, Mapping)
+            ],
         )
 
 
