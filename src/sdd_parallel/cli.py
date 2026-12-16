@@ -158,6 +158,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_claim.add_argument("--max-tracks", type=int, default=3, help="Max parallel tracks per wave")
     p_claim.add_argument("--kit", type=str, default="auto", help="SDD kit adapter")
     p_claim.add_argument("--headless", action="store_true", help="Enable Silent File-State Handoff")
+    p_claim.add_argument(
+        "--allow-empty-write-surface",
+        action="store_true",
+        help="Allow claiming a track even if tasks have an empty Write Surface",
+    )
 
     # verify-wave
     p_ver = sub.add_parser(
@@ -657,7 +662,7 @@ def _load_or_compute_repo_plan(
     if plan_file.is_file() and routing_file is None:
         try:
             raw = json.loads(plan_file.read_text(encoding="utf-8-sig"))
-            if isinstance(raw, dict):
+            if isinstance(raw, dict) and "diagnostics" in raw:
                 loaded = WavePlan.from_dict(raw)
                 norm_kit = kit.strip().lower()
                 if norm_kit == "speckit":
@@ -839,6 +844,7 @@ def _run_cli(args: argparse.Namespace) -> int:
             track_id=args.track,
             worktree_path=args.worktree.resolve(),
             headless=args.headless,
+            allow_empty_write_surface=getattr(args, "allow_empty_write_surface", False),
         )
         print(json.dumps(lock.to_dict(), indent=2, ensure_ascii=False))
         return 0

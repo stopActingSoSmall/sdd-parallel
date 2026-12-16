@@ -30,8 +30,7 @@ from sdd_parallel.models import (
     Wave,
     WavePlan,
     WaveTrack,
-    is_non_code_write_scope,
-    is_read_only_write_scope,
+    is_tests_only_write_scope,
 )
 from sdd_parallel.registry_merger import (
     is_python_registry_candidate,
@@ -744,7 +743,6 @@ class WorktreeManager:
         all_spine_files: Iterable[str] = (),
         extra_forbidden_files: Mapping[str, str] | None = None,
         adapter: SDDAdapterProtocol | None = None,
-        tasks_by_id: Mapping[str, TaskNode] | None = None,
     ) -> LockManifest:
         """Build .parallel-lock.json manifest for a specific track in a wave."""
         wt_resolved = (
@@ -787,28 +785,13 @@ class WorktreeManager:
                 if norm_extra not in forbidden:
                     forbidden[norm_extra] = reason
 
-        all_read_only = False
-        if (
-            tasks_by_id is not None
-            and track.task_ids
-            and all(tid in tasks_by_id for tid in track.task_ids)
-        ):
-            all_read_only = all(
-                is_read_only_write_scope(tasks_by_id[tid]) for tid in track.task_ids
-            )
-        elif track.execution_mode.strip().lower().replace("_", "-") == "read-only":
-            all_read_only = True
-
-        if all_read_only:
-            allowed_globs: list[str] = []
-        else:
-            allowed_globs = [
-                *track.exclusive_write_files,
-                *track.additive_shared_files,
-                "tests/**",
-                ".tmp/**",
-                *adapter.get_allowed_write_globs(track),
-            ]
+        allowed_globs = [
+            *track.exclusive_write_files,
+            *track.additive_shared_files,
+            "tests/**",
+            ".tmp/**",
+            *adapter.get_allowed_write_globs(track),
+        ]
 
         env_vars = adapter.get_track_env_vars(track)
 
@@ -890,8 +873,11 @@ class WorktreeManager:
                 note = track.function_scope_notes.get(f)
                 suffix = f" *(Scope: {note})*" if note else ""
                 lines.append(f"- `{f}`{suffix}")
+        elif lock.allowed_write_globs:
+            for glob_pat in lock.allowed_write_globs:
+                lines.append(f"- `{glob_pat}`")
         else:
-            lines.append("- *(New module files and story spec files)*")
+            lines.append("- *(None — fail-closed: all file writes blocked by Scope Guard)*")
 
         lines.extend(["", "## 2. Shared Additive Registries (Append-Only)"])
         if track.additive_shared_files:
@@ -1100,6 +1086,62 @@ class WorktreeManager:
             except OSError:
                 pass
 
+    @staticmethod
+    def _assert_tracks_write_surface_bound(
+        plan: WavePlan,
+        wave_number: int,
+        tracks: Sequence[WaveTrack],
+    ) -> None:
+        """Fail closed if any target track contains unfinished tasks with an empty Write Surface."""
+        target_task_ids = {tid for tr in tracks for tid in tr.task_ids}
+        task_map = {t.id: t for t in plan.tasks}
+        diag_suggestions: dict[str, tuple[str, ...]] = {
+            d.task_id: d.suggested_write_files
+            for d in plan.diagnostics
+            if d.code == "UNBOUND_WRITE_SURFACE"
+            and d.wave_id == wave_number
+            and d.task_id in target_task_ids
+        }
+        offending: list[tuple[str, tuple[str, ...]]] = []
+        seen_ids: set[str] = set()
+        for track in tracks:
+            track_mode = track.execution_mode.strip().lower().replace("_", "-")
+            for tid in track.task_ids:
+                if tid in seen_ids:
+                    continue
+                task = task_map.get(tid)
+                if task is not None:
+                    if (
+                        task.status != TaskStatus.DONE
+                        and not task.write_files
+                        and not is_tests_only_write_scope(task)
+                    ):
+                        sug = tuple(task.suggested_write_files) or diag_suggestions.get(tid, ())
+                        offending.append((tid, sug))
+                        seen_ids.add(tid)
+                elif tid in diag_suggestions:
+                    offending.append((tid, diag_suggestions[tid]))
+                    seen_ids.add(tid)
+                elif (
+                    not track.exclusive_write_files
+                    and not track.additive_shared_files
+                    and track_mode != "tests-only"
+                ):
+                    offending.append((tid, ()))
+                    seen_ids.add(tid)
+
+        if offending:
+            details = "; ".join(
+                f"{tid} (suggested: {', '.join(sug) if sug else 'none'})"
+                for tid, sug in offending
+            )
+            raise UnboundWriteSurfaceError(
+                f"UNBOUND_WRITE_SURFACE: Cannot prepare Wave {wave_number}; "
+                f"task(s) have empty Write Surface: {details}. "
+                "Declare explicit write_files, mark as tests-only, "
+                "or pass --allow-empty-write-surface."
+            )
+
     def prepare_wave(
         self,
         plan: WavePlan,
@@ -1116,54 +1158,7 @@ class WorktreeManager:
             raise ValueError(f"Wave {wave_number} not found in plan")
 
         if not allow_empty_write_surface:
-            target_task_ids = set(target_wave.all_task_ids)
-            task_map = {t.id: t for t in plan.tasks}
-            diag_suggestions: dict[str, tuple[str, ...]] = {
-                d.task_id: d.suggested_write_files
-                for d in plan.diagnostics
-                if d.code == "UNBOUND_WRITE_SURFACE"
-                and d.wave_id == wave_number
-                and d.task_id in target_task_ids
-            }
-            offending: list[tuple[str, tuple[str, ...]]] = []
-            seen_ids: set[str] = set()
-            for track in target_wave.tracks:
-                track_mode = track.execution_mode.strip().lower().replace("_", "-")
-                for tid in track.task_ids:
-                    if tid in seen_ids:
-                        continue
-                    task = task_map.get(tid)
-                    if task is not None:
-                        if (
-                            task.status != TaskStatus.DONE
-                            and not task.write_files
-                            and not is_non_code_write_scope(task)
-                        ):
-                            sug = tuple(task.suggested_write_files) or diag_suggestions.get(tid, ())
-                            offending.append((tid, sug))
-                            seen_ids.add(tid)
-                    elif tid in diag_suggestions:
-                        offending.append((tid, diag_suggestions[tid]))
-                        seen_ids.add(tid)
-                    elif (
-                        not track.exclusive_write_files
-                        and not track.additive_shared_files
-                        and track_mode not in {"tests-only", "read-only"}
-                    ):
-                        offending.append((tid, ()))
-                        seen_ids.add(tid)
-
-            if offending:
-                details = "; ".join(
-                    f"{tid} (suggested: {', '.join(sug) if sug else 'none'})"
-                    for tid, sug in offending
-                )
-                raise UnboundWriteSurfaceError(
-                    f"UNBOUND_WRITE_SURFACE: Cannot prepare Wave {wave_number}; "
-                    f"task(s) have empty Write Surface: {details}. "
-                    "Declare explicit write_files, mark as tests-only/read-only, "
-                    "or pass --allow-empty-write-surface."
-                )
+            self._assert_tracks_write_surface_bound(plan, wave_number, target_wave.tracks)
 
         _, adapter = get_adapter(self.repo_root, kit=plan.sdd_kit)
         extra_forbid = dict(extra_forbidden_files or {})
@@ -1230,7 +1225,6 @@ class WorktreeManager:
                 all_spine_files=plan.spine_files,
                 extra_forbidden_files=extra_forbid,
                 adapter=adapter,
-                tasks_by_id={t.id: t for t in plan.tasks},
             )
             self.inject_track_boundary(
                 worktree_path=wt_path,
@@ -1357,6 +1351,7 @@ class WorktreeManager:
         track_id: str,
         worktree_path: Path,
         headless: bool = False,
+        allow_empty_write_surface: bool = False,
     ) -> LockManifest:
         """Attach boundary locks to an already created worktree (e.g. Antigravity UI worktree)."""
         target_wave = next((w for w in plan.waves if w.wave_number == wave_number), None)
@@ -1365,6 +1360,9 @@ class WorktreeManager:
         target_track = next((t for t in target_wave.tracks if t.track_id == track_id), None)
         if target_track is None:
             raise ValueError(f"Track '{track_id}' not found in Wave {wave_number}")
+
+        if not allow_empty_write_surface:
+            self._assert_tracks_write_surface_bound(plan, wave_number, [target_track])
 
         wt_resolved = worktree_path.resolve()
         synced_items = self.sync_environment(wt_resolved)
@@ -1376,7 +1374,6 @@ class WorktreeManager:
             worktree_path=wt_resolved,
             all_spine_files=plan.spine_files,
             adapter=adapter,
-            tasks_by_id={t.id: t for t in plan.tasks},
         )
         self.inject_track_boundary(
             worktree_path=wt_resolved,
@@ -1619,7 +1616,6 @@ class WorktreeManager:
                 worktree_path=probe_root,
                 all_spine_files=plan.spine_files,
                 adapter=adapter,
-                tasks_by_id={t.id: t for t in plan.tasks},
             )
 
             # 0. Lifecycle hook: pre_verify

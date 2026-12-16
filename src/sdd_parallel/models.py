@@ -310,26 +310,12 @@ class TaskNode:
         )
 
 
-_READ_ONLY_TITLE_RE = re.compile(r"(?i)\[read-only\]")
 _TESTS_ONLY_TITLE_RE = re.compile(r"(?i)\[tests-only\]")
-_READ_ONLY_DIRECTIVE_RE = re.compile(r"(?im)^\s*write[-_ ]?scope\s*:\s*read-only\b")
 _TESTS_ONLY_DIRECTIVE_RE = re.compile(r"(?im)^\s*write[-_ ]?scope\s*:\s*tests-only\b")
 
 
-def is_read_only_write_scope(task: TaskNode) -> bool:
-    """Return True if task is explicitly marked as read-only."""
-    norm_mode = task.execution_mode.strip().lower().replace("_", "-")
-    if norm_mode == "read-only":
-        return True
-    if _READ_ONLY_TITLE_RE.search(task.title):
-        return True
-    return bool(_READ_ONLY_DIRECTIVE_RE.search(task.description))
-
-
-def is_non_code_write_scope(task: TaskNode) -> bool:
-    """Return True if task is explicitly marked as tests-only or read-only."""
-    if is_read_only_write_scope(task):
-        return True
+def is_tests_only_write_scope(task: TaskNode) -> bool:
+    """Return True if task is explicitly marked as tests-only."""
     norm_mode = task.execution_mode.strip().lower().replace("_", "-")
     if norm_mode == "tests-only":
         return True

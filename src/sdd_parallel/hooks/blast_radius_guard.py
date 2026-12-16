@@ -390,10 +390,13 @@ def _evaluate_command_access(
                 )
             return HookDecision(decision="deny", reason=deny_reason)
 
-    # Check 2: Redirections (e.g. echo 'foo' > path or >> path)
-    redirect_matches = re.findall(r"(?:>>|>)\s*([^\s;&|\'\"]+)", cmd_str)
-    for raw_target in redirect_matches:
-        cleaned_target = raw_target.strip().strip("'\"")
+    # Check 2: Redirections (e.g. echo 'foo' > path, >> "path", or > 'path')
+    redirect_matches = re.findall(
+        r"(?:>>|>)\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s;&|'\"]+))",
+        cmd_str,
+    )
+    for match in redirect_matches:
+        cleaned_target = (match[0] or match[1] or match[2]).strip()
         if not cleaned_target:
             continue
         if cleaned_target in {"$null", "/dev/null", "NUL", "nul"} or cleaned_target.startswith("&"):

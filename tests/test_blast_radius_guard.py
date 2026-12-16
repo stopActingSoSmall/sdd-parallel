@@ -816,3 +816,26 @@ def test_guard_fails_closed_on_empty_allowed_write_globs(tmp_path: Path) -> None
         cwd=wt_empty,
     )
     assert d_readonly.decision == "allow"
+
+    d_quoted_dq = evaluate_tool_access(
+        tool_name="Bash",
+        tool_input={"command": 'echo x > "tests/test_foo.py"'},
+        cwd=wt_empty,
+    )
+    assert d_quoted_dq.decision == "deny"
+    assert "empty Allowed Write Scope (fail-closed)" in (d_quoted_dq.reason or "")
+
+    d_quoted_sq = evaluate_tool_access(
+        tool_name="Bash",
+        tool_input={"command": "echo x >> 'src/a.py'"},
+        cwd=wt_empty,
+    )
+    assert d_quoted_sq.decision == "deny"
+    assert "empty Allowed Write Scope (fail-closed)" in (d_quoted_sq.reason or "")
+
+    d_devnull = evaluate_tool_access(
+        tool_name="Bash",
+        tool_input={"command": "pytest -q 2>/dev/null"},
+        cwd=wt_empty,
+    )
+    assert d_devnull.decision == "allow"

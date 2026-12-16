@@ -722,7 +722,6 @@ def test_verify_wave_fails_closed_on_empty_allowed_write_globs(
         all_spine_files: Any = (),
         extra_forbidden_files: Any = None,
         adapter: Any = None,
-        tasks_by_id: Any = None,
     ) -> LockManifest:
         wt_root = (worktree_path or wt_a).resolve()
         return LockManifest(
@@ -774,11 +773,6 @@ def test_prepare_wave_per_wave_empty_write_surface_gate(tmp_path: Path) -> None:
         write_files=[],
         execution_mode="tests-only",
     )
-    t4 = TaskNode(
-        id="T4",
-        title="[read-only] Audit docs",
-        write_files=[],
-    )
     plan = WavePlan(
         sdd_kit="bmad",
         waves=[
@@ -797,12 +791,6 @@ def test_prepare_wave_per_wave_empty_write_surface_gate(tmp_path: Path) -> None:
                         effort=EffortTier.LOW,
                         exclusive_write_files=[],
                     ),
-                    WaveTrack(
-                        track_id="track-c",
-                        task_ids=["T4"],
-                        effort=EffortTier.LOW,
-                        exclusive_write_files=[],
-                    ),
                 ],
             ),
             Wave(
@@ -818,7 +806,7 @@ def test_prepare_wave_per_wave_empty_write_surface_gate(tmp_path: Path) -> None:
             ),
         ],
         edges=[],
-        tasks=[t1, t2, t3, t4],
+        tasks=[t1, t2, t3],
         diagnostics=[
             PlanDiagnostic(
                 code="UNBOUND_WRITE_SURFACE",
@@ -833,7 +821,7 @@ def test_prepare_wave_per_wave_empty_write_surface_gate(tmp_path: Path) -> None:
     wm = WorktreeManager(repo, fixed_slots=False)
     # Wave 1 succeeds despite Wave 2 having UNBOUND_WRITE_SURFACE
     w1_paths = wm.prepare_wave(plan, wave_number=1, headless=True)
-    assert len(w1_paths) == 3
+    assert len(w1_paths) == 2
 
     # Wave 2 fails closed without creating wave-2 worktree
     with pytest.raises(UnboundWriteSurfaceError) as exc_info:
@@ -851,36 +839,56 @@ def test_prepare_wave_per_wave_empty_write_surface_gate(tmp_path: Path) -> None:
     assert (repo / ".worktrees" / "wave-2-track-a").is_dir()
 
 
-def test_read_only_task_produces_empty_allowed_write_globs_and_blocks_tests(tmp_path: Path) -> None:
-    """Explicit read-only task yields allowed_write_globs=[] and blocks tests/ writes."""
-    from sdd_parallel.hooks.blast_radius_guard import evaluate_tool_access
-
-    repo = tmp_path / "ro_repo"
+def test_read_only_rejected_and_tests_only_renders_actual_allowed_globs(tmp_path: Path) -> None:
+    """[read-only] raises UnboundWriteSurfaceError; tests-only projects allowed_write_globs."""
+    repo = tmp_path / "variant_a_repo"
     repo.mkdir()
     _init_git_repo(repo)
 
     ro_task = TaskNode(id="T-RO", title="[read-only] Audit architecture", write_files=[])
     ro_track = WaveTrack(track_id="track-a", task_ids=["T-RO"], effort=EffortTier.LOW)
-    plan = WavePlan(
+    ro_plan = WavePlan(
         sdd_kit="bmad",
         waves=[Wave(wave_number=1, tracks=[ro_track])],
         edges=[],
         tasks=[ro_task],
     )
-
     wm = WorktreeManager(repo, fixed_slots=False)
-    (wt_a,) = wm.prepare_wave(plan, wave_number=1, headless=True)
+    with pytest.raises(UnboundWriteSurfaceError, match="T-RO"):
+        wm.prepare_wave(ro_plan, wave_number=1, headless=True)
+    with pytest.raises(UnboundWriteSurfaceError, match="T-RO"):
+        wm.claim_track(ro_plan, wave_number=1, track_id="track-a", worktree_path=repo)
 
-    lock_data = json.loads((wt_a / ".parallel-lock.json").read_text(encoding="utf-8"))
-    assert lock_data["allowed_write_globs"] == []
-
-    decision = evaluate_tool_access(
-        tool_name="write_to_file",
-        tool_input={"TargetFile": str(wt_a / "tests" / "test_foo.py")},
-        cwd=wt_a,
+    t_only = TaskNode(
+        id="T-TEST",
+        title="[tests-only] Add regression coverage",
+        write_files=[],
     )
-    assert decision.decision == "deny"
-    assert "empty Allowed Write Scope (fail-closed)" in (decision.reason or "")
+    t_track = WaveTrack(track_id="track-a", task_ids=["T-TEST"], effort=EffortTier.LOW)
+    t_plan = WavePlan(
+        sdd_kit="bmad",
+        waves=[Wave(wave_number=1, tracks=[t_track])],
+        edges=[],
+        tasks=[t_only],
+    )
+    (wt_a,) = wm.prepare_wave(t_plan, wave_number=1, headless=True)
+    ctx = (wt_a / ".tmp" / "track-context.md").read_text(encoding="utf-8")
+    assert "New module files" not in ctx
+    assert "`tests/**`" in ctx
+    assert "`.tmp/**`" in ctx
+
+    empty_lock = LockManifest(
+        wave_id=1,
+        track_id="track-a",
+        stories=["T-TEST"],
+        repo_root=repo.as_posix(),
+        worktree_root=wt_a.as_posix(),
+        allowed_write_globs=[],
+        additive_shared_files=[],
+        forbidden_files={},
+    )
+    empty_ctx = wm.render_track_context_md(t_plan.waves[0], t_track, empty_lock)
+    assert "None — fail-closed: all file writes blocked by Scope Guard" in empty_ctx
 
 
 def test_prepare_wave_blocks_empty_plan_tasks_with_empty_write_surface(tmp_path: Path) -> None:

@@ -22,7 +22,7 @@ from sdd_parallel.models import (
     WaveTrack,
     extract_spine_bucket,
     is_contract_file,
-    is_non_code_write_scope,
+    is_tests_only_write_scope,
     normalize_rel_path,
 )
 
@@ -479,7 +479,7 @@ class BSPWaveScheduler:
                 if (
                     task.status != TaskStatus.DONE
                     and not task.write_files
-                    and not is_non_code_write_scope(task)
+                    and not is_tests_only_write_scope(task)
                 ):
                     suggestions = tuple(task.suggested_write_files)
                     hint = (

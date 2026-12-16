@@ -931,3 +931,56 @@ def test_cli_plan_surfaces_unbound_diagnostic_and_prepare_gates_wave(tmp_path: P
     assert rc_w2_override == 0
 
 
+def test_load_or_compute_repo_plan_invalidates_legacy_plan_without_diagnostics(
+    tmp_path: Path,
+) -> None:
+    """Cached .parallel/wave-plan.json without 'diagnostics' key is ignored and recomputed."""
+    from sdd_parallel.cli import _load_or_compute_repo_plan
+
+    pkg = tmp_path / "src" / "app"
+    pkg.mkdir(parents=True)
+    (pkg / "worker.py").write_text("def run_job() -> None:\n    pass\n", encoding="utf-8")
+
+    spec_dir = tmp_path / "specs" / "001-legacy"
+    spec_dir.mkdir(parents=True)
+    (spec_dir / "tasks.md").write_text(
+        "# Tasks\n- [ ] T001 Refactor `run_job` without explicit file path\n",
+        encoding="utf-8",
+    )
+
+    legacy_plan = {
+        "sdd_kit": "spec-kit",
+        "waves": [
+            {
+                "wave_number": 1,
+                "tracks": [
+                    {
+                        "track_id": "track-a",
+                        "task_ids": ["T001"],
+                        "effort": "medium",
+                        "exclusive_write_files": ["src/app/worker.py"],
+                    }
+                ],
+            }
+        ],
+        "edges": [],
+        "tasks": [
+            {
+                "id": "T001",
+                "title": "Refactor `run_job` without explicit file path",
+                "write_files": ["src/app/worker.py"],
+            }
+        ],
+    }
+    parallel_dir = tmp_path / ".parallel"
+    parallel_dir.mkdir(parents=True)
+    (parallel_dir / "wave-plan.json").write_text(json.dumps(legacy_plan), encoding="utf-8")
+
+    recomputed = _load_or_compute_repo_plan(tmp_path, max_tracks=2, kit="spec-kit")
+    assert recomputed.tasks[0].write_files == []
+    assert any(
+        d.code == "UNBOUND_WRITE_SURFACE" and d.task_id == "T001"
+        for d in recomputed.diagnostics
+    )
+
+

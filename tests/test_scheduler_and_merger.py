@@ -1063,31 +1063,37 @@ def test_symbol_linker_auto_enriches_write_files(tmp_path: Path) -> None:
     assert len(plan.waves) == 1
 
 
-def test_non_code_write_scope_ignores_prose_brackets_in_description() -> None:
-    """Prose [read-only] in description does not suppress UNBOUND_WRITE_SURFACE."""
+def test_tests_only_write_scope_ignores_prose_brackets_and_read_only() -> None:
+    """Prose [tests-only] in description and [read-only] do not suppress UNBOUND_WRITE_SURFACE."""
     t_prose = TaskNode(
         id="T-PROSE",
         title="Implement API handler",
-        description="Keep Protected Contract [read-only] during wave execution.",
+        description="Keep [tests-only] notes in mind during wave execution.",
         write_files=[],
     )
-    t_title = TaskNode(
-        id="T-TITLE",
+    t_ro = TaskNode(
+        id="T-RO",
         title="[read-only] Audit contracts",
         description="Inspect files.",
         write_files=[],
     )
+    t_title = TaskNode(
+        id="T-TITLE",
+        title="[tests-only] Add unit tests",
+        description="Cover edge cases.",
+        write_files=[],
+    )
     t_directive = TaskNode(
         id="T-DIR",
-        title="Audit contracts",
-        description="Notes:\nwrite-scope: read-only\n",
+        title="Add integration tests",
+        description="Notes:\nwrite-scope: tests-only\n",
         write_files=[],
     )
 
-    scheduler = BSPWaveScheduler(max_tracks=3)
-    plan = scheduler.schedule([t_prose, t_title, t_directive])
+    scheduler = BSPWaveScheduler(max_tracks=4)
+    plan = scheduler.schedule([t_prose, t_ro, t_title, t_directive])
     diag_ids = [d.task_id for d in plan.diagnostics if d.code == "UNBOUND_WRITE_SURFACE"]
-    assert diag_ids == ["T-PROSE"]
+    assert diag_ids == ["T-PROSE", "T-RO"]
 
 
 def test_contract_and_schema_globs_spine_separation() -> None:
