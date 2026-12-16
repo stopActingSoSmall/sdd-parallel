@@ -82,7 +82,7 @@ _Avoid_: regular file, leaf file
 _Avoid_: line-level scope, function lock
 
 **Symbol Linking**:
-**TaskNode** 명세에 언급된 클래스, 함수 또는 모듈 심볼 이름을 저장소 파일 경로로 정적 해석하는 과정입니다. 작업의 **Write Surface**가 비어 있으면 해석된 파일이 **Write Surface**를 확장하고, **Write Surface**가 이미 명시적으로 정의되어 있으면 추가로 참조된 심볼을 **Impact Radius**에만 추가하여 거짓 직렬화를 방지합니다.
+**TaskNode** 명세에 언급된 클래스, 함수/메서드 및 필터링된 대문자 상수 이름을 저장소 파일 경로로 정적 해석하며 모호한 다중 파일 심볼을 가지치기하는 과정입니다. 엄격한 Impact-Only 모드로 동작하여 해석된 파일을 **Impact Radius**에만 추가하고 **Write Surface**는 절대 변경하지 않으며, **Write Surface**가 비어 있을 때 **Spine File**을 제외한 권장 경로를 제시합니다(**Track Slot** 준비 전 **Wave** 단위로 검증됨).
 _Avoid_: fuzzy matching, text search
 
 **Impact Radius**:
@@ -233,7 +233,7 @@ _Avoid_: telemetry log, trace dump
 
 - 하나의 저장소에는 여러 **SDD Kit** 프레임워크의 아티팩트가 공존할 수 있으며, 코어는 하나의 **SDD Kit**을 활성화하고 비활성 **SDD Kit** 디렉터리에 대해 공존 진단을 출력합니다.
 - 하나의 **SDD Kit**은 정확히 하나의 **Kit Adapter**에 의해 연결되며, 이 어댑터는 아티팩트를 **Epic**별로 그룹화된 **TaskNode** 단위로 변환하고 **Status Tracker** 파일을 식별하며 **Protected Contract** 파일을 보호합니다.
-- 모든 **TaskNode**는 **TaskStatus**, **Write Surface**, **Read Surface** 및 **TaskStructuralSignals**를 선언합니다. **Symbol Linking**은 **Write Surface**가 비어 있을 때 이를 확장하거나 **Write Surface**가 이미 정의되어 있을 때 **Impact Radius**를 채웁니다.
+- 모든 **TaskNode**는 **TaskStatus**, **Write Surface**, **Read Surface** 및 **TaskStructuralSignals**를 선언합니다. **Symbol Linking**은 **Impact Radius**만 채우며(**Write Surface**는 변경하지 않음), **Write Surface**가 비어 있을 때 권장 경로를 제시하고 **Track Slot** 준비 전 **Wave** 단위로 검증됩니다.
 - 모든 저장소 파일은 **FileRole**(**Spine File**, **Additive Registry** 또는 **Standard Module**)을 부여받으며, 정렬된 순차 디렉터리는 **Spine Bucket**으로 묶입니다.
 - 겹치는 **Write Surface** 집합은 **Additive Registry** 또는 **Intra-File Function Isolation**으로 격리되지 않는 한 **Type-1 Collision**을 일으킵니다. **Impact Radius**, **Spine Bucket**, **Namespace Token** 또는 **TaskIntentVector** 전반의 시맨틱 상호작용은 **Type-2 Collision**을 일으킵니다.
 - 모든 의존성, **Type-1 Collision** 및 사전 계획 단계의 **Type-2 Collision**(**Intent Collision Classifier**가 예측한 항목 포함)은 **WavePlan**에서 **ConflictEdge**가 됩니다.
@@ -251,10 +251,10 @@ _Avoid_: telemetry log, trace dump
 ### 1. 다중 키트 수집, 계약 및 심볼 연결
 
 > **개발자:** "이 저장소에는 아직 한 **SDD Kit**의 오래된 아티팩트가 남아 있고, 활성 로드맵은 다른 **SDD Kit**에 있습니다. 게다가 새 **TaskNode** 설명에는 파일 경로 없이 클래스 이름만 적혀 있습니다."
-> **도메인 전문가:** "코어가 둘 다 감지하되 미완료 **TaskNode** 단위가 있는 **SDD Kit**만 활성화하고 공존 경고를 출력합니다. 해당 **Kit Adapter**가 작업을 로드하면 **Symbol Linking**이 그 클래스 이름들을 비어 있는 **Write Surface**로 해석해 채웁니다."
+> **도메인 전문가:** "코어가 둘 다 감지하되 미완료 **TaskNode** 단위가 있는 **SDD Kit**만 활성화하고 공존 경고를 출력합니다. 해당 **Kit Adapter**가 작업을 로드하면 **Symbol Linking**이 해석된 경로를 **Impact Radius**에만 배치하고 **Track Slot** 준비 전에 비어 있는 **Write Surface**에 대한 권장 경로를 안내합니다."
 >
 > **개발자:** "잠깐만요, **TaskNode**에 이미 명시적인 **Write Surface**가 있고 본문에 **Spine File**의 핵심 데이터 모델 클래스도 언급되어 있으면 어떻게 되나요?"
-> **도메인 전문가:** "**Write Surface**가 이미 채워져 있으므로 **Symbol Linking**은 간접 참조된 **Spine File**을 **Write Surface**가 아닌 **Impact Radius**에 배치하여 불필요한 직렬화를 피합니다. 그리고 **Status Tracker**는 **SDD Kit** 규칙에 따라 조정되는 반면 **Epic**의 **Protected Contract**는 **Wave**가 진행되는 동안 읽기 전용으로 잠겨 있다는 점을 기억하세요."
+> **도메인 전문가:** "**Symbol Linking**은 **Write Surface**를 절대 변경하지 않으므로 간접 참조된 **Spine File**은 **Write Surface**가 아닌 **Impact Radius**에만 배치되어 잘못된 **ConflictEdge**를 피합니다. 그리고 **Status Tracker**는 **SDD Kit** 규칙에 따라 조정되는 반면 **Epic**의 **Protected Contract**는 **Wave**가 진행되는 동안 읽기 전용으로 잠겨 있다는 점을 기억하세요."
 
 ### 2. 파일 겹침 없는 충돌 계획
 

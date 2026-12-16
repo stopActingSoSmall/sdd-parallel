@@ -65,7 +65,9 @@ def test_link_task_symbols_populates_namespace_tokens(tmp_path: Path) -> None:
     )
     added = scanner.link_task_symbols(task_with_symbol)
     assert added == ["src/sync_worker.py"]
-    assert task_with_symbol.write_files == ["src/sync_worker.py"]
+    assert task_with_symbol.write_files == []
+    assert task_with_symbol.impact_files == ["src/sync_worker.py"]
+    assert task_with_symbol.suggested_write_files == ["src/sync_worker.py"]
     assert task_with_symbol.namespace_tokens == [
         "ns:CLI:--strict-sync",
         "ns:ENV:SYNC_MODE",
@@ -372,3 +374,76 @@ def test_extract_namespace_tokens_short_cli_flags() -> None:
     )
     tokens = ASTHotspotScanner.extract_namespace_tokens(text)
     assert tokens == {"ns:CLI:--id", "ns:CLI:--db"}
+
+
+def test_constant_noise_filter_ignores_short_acronyms(tmp_path: Path) -> None:
+    """2-3 char uppercase acronyms are excluded; >=4 char or underscore constants are indexed."""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (src_dir / "constants.py").write_text(
+        "ID = 1\n"
+        "DB: str = 'pg'\n"
+        "API = 'v1'\n"
+        "PORT = 8080\n"
+        "A_B = 2\n"
+        "MAX_RETRY_LIMIT = 5\n",
+        encoding="utf-8",
+    )
+
+    scanner = ASTHotspotScanner(tmp_path)
+    scanner.scan()
+    syms = scanner.get_symbol_definitions()
+
+    assert "ID" not in syms
+    assert "DB" not in syms
+    assert "API" not in syms
+    assert "PORT" in syms
+    assert "A_B" in syms
+    assert "MAX_RETRY_LIMIT" in syms
+
+
+def test_ambiguity_pruning_skips_symbols_in_more_than_two_files(tmp_path: Path) -> None:
+    """Symbols defined in > max_files_per_symbol files are skipped by resolve_symbols_in_text."""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    for name in ("mod_a.py", "mod_b.py", "mod_c.py"):
+        (src_dir / name).write_text("def handle() -> None:\n    pass\n", encoding="utf-8")
+    (src_dir / "unique_mod.py").write_text(
+        "def process_unique_order() -> None:\n    pass\n", encoding="utf-8"
+    )
+
+    scanner = ASTHotspotScanner(tmp_path)
+    scanner.scan()
+
+    resolved = scanner.resolve_symbols_in_text("Call handle and process_unique_order")
+    assert resolved == {"src/unique_mod.py"}
+    assert scanner.resolve_symbols_in_text("Call handle", max_files_per_symbol=3) == {
+        "src/mod_a.py",
+        "src/mod_b.py",
+        "src/mod_c.py",
+    }
+
+
+def test_link_task_symbols_impact_only_and_spine_exclusion(tmp_path: Path) -> None:
+    """Impact-Only linking never mutates write_files and excludes Spine files from suggestions."""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (src_dir / "models.py").write_text("class UserRecord:\n    pass\n", encoding="utf-8")
+    (src_dir / "worker.py").write_text("def run_worker() -> None:\n    pass\n", encoding="utf-8")
+
+    scanner = ASTHotspotScanner(tmp_path)
+    scanner.scan()
+
+    task = TaskNode(
+        id="T10",
+        title="Update UserRecord handling",
+        description="Invoke run_worker after validating UserRecord.",
+        write_files=[],
+    )
+    added = scanner.link_task_symbols(task)
+
+    assert task.write_files == []
+    assert set(added) == {"src/models.py", "src/worker.py"}
+    assert set(task.impact_files) == {"src/models.py", "src/worker.py"}
+    assert task.suggested_write_files == ["src/worker.py"]
+    assert "src/models.py" not in task.suggested_write_files

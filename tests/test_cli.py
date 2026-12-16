@@ -870,3 +870,117 @@ def test_autopilot_auto_merge_exit_code_on_gate_failure_and_partial_merge(
     assert pm_summary["backup_branches"] == {"track-b": "backup/wave-1-track-b-failed"}
 
 
+def test_cli_plan_surfaces_unbound_diagnostic_and_prepare_gates_wave(tmp_path: Path) -> None:
+    """CLI `plan` emits UNBOUND_WRITE_SURFACE and `prepare` blocks unless overridden."""
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t@t.local"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Tester"], cwd=tmp_path, check=True)
+
+    pkg = tmp_path / "src" / "app"
+    pkg.mkdir(parents=True)
+    (pkg / "worker.py").write_text("def run_job() -> None:\n    pass\n", encoding="utf-8")
+    (pkg / "routes.py").write_text("def route_job() -> None:\n    pass\n", encoding="utf-8")
+
+    spec_dir = tmp_path / "specs" / "001-gate"
+    spec_dir.mkdir(parents=True)
+    (spec_dir / "tasks.md").write_text(
+        "# Tasks\n"
+        "- [ ] T001 Update `src/app/routes.py`\n"
+        "- [ ] T002 Refactor `run_job` without file path (depends on T001)\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=tmp_path, check=True, capture_output=True)
+
+    out_buf = io.StringIO()
+    err_buf = io.StringIO()
+    with redirect_stdout(out_buf), redirect_stderr(err_buf):
+        rc_plan = main(["plan", "--repo", str(tmp_path), "--kit", "spec-kit", "--max-tracks", "1"])
+    assert rc_plan == 0
+    assert "UNBOUND_WRITE_SURFACE" in out_buf.getvalue()
+    assert "UNBOUND_WRITE_SURFACE" in err_buf.getvalue()
+    assert "src/app/worker.py" in err_buf.getvalue()
+
+    # Wave 1 (T001) has explicit write_files -> succeeds
+    rc_w1 = main([
+        "prepare", "--repo", str(tmp_path), "--kit", "spec-kit", "--wave", "1", "--dry-run"
+    ])
+    assert rc_w1 == 0
+
+    # Wave 2 (T002) has empty write_files -> blocked with exit code 1
+    err_w2 = io.StringIO()
+    with redirect_stderr(err_w2):
+        rc_w2 = main([
+            "prepare", "--repo", str(tmp_path), "--kit", "spec-kit", "--wave", "2", "--dry-run"
+        ])
+    assert rc_w2 == 1
+    assert "UNBOUND_WRITE_SURFACE" in err_w2.getvalue()
+
+    # Override flag allows Wave 2
+    rc_w2_override = main([
+        "prepare",
+        "--repo",
+        str(tmp_path),
+        "--kit",
+        "spec-kit",
+        "--wave",
+        "2",
+        "--dry-run",
+        "--allow-empty-write-surface",
+    ])
+    assert rc_w2_override == 0
+
+
+def test_load_or_compute_repo_plan_invalidates_legacy_plan_without_diagnostics(
+    tmp_path: Path,
+) -> None:
+    """Cached .parallel/wave-plan.json without 'diagnostics' key is ignored and recomputed."""
+    from sdd_parallel.cli import _load_or_compute_repo_plan
+
+    pkg = tmp_path / "src" / "app"
+    pkg.mkdir(parents=True)
+    (pkg / "worker.py").write_text("def run_job() -> None:\n    pass\n", encoding="utf-8")
+
+    spec_dir = tmp_path / "specs" / "001-legacy"
+    spec_dir.mkdir(parents=True)
+    (spec_dir / "tasks.md").write_text(
+        "# Tasks\n- [ ] T001 Refactor `run_job` without explicit file path\n",
+        encoding="utf-8",
+    )
+
+    legacy_plan = {
+        "sdd_kit": "spec-kit",
+        "waves": [
+            {
+                "wave_number": 1,
+                "tracks": [
+                    {
+                        "track_id": "track-a",
+                        "task_ids": ["T001"],
+                        "effort": "medium",
+                        "exclusive_write_files": ["src/app/worker.py"],
+                    }
+                ],
+            }
+        ],
+        "edges": [],
+        "tasks": [
+            {
+                "id": "T001",
+                "title": "Refactor `run_job` without explicit file path",
+                "write_files": ["src/app/worker.py"],
+            }
+        ],
+    }
+    parallel_dir = tmp_path / ".parallel"
+    parallel_dir.mkdir(parents=True)
+    (parallel_dir / "wave-plan.json").write_text(json.dumps(legacy_plan), encoding="utf-8")
+
+    recomputed = _load_or_compute_repo_plan(tmp_path, max_tracks=2, kit="spec-kit")
+    assert recomputed.tasks[0].write_files == []
+    assert any(
+        d.code == "UNBOUND_WRITE_SURFACE" and d.task_id == "T001"
+        for d in recomputed.diagnostics
+    )
+
+

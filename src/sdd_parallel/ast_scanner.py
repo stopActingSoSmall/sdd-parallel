@@ -178,6 +178,7 @@ class ASTHotspotScanner:
         repo_root: Path,
         src_dir: str = "src",
         contract_globs: Sequence[str] | None = None,
+        max_files_per_symbol: int = 2,
     ) -> None:
         self.repo_root = repo_root.resolve()
         self.src_dir = src_dir
@@ -185,9 +186,15 @@ class ASTHotspotScanner:
         self.contract_globs = (
             tuple(contract_globs) if contract_globs is not None else DEFAULT_CONTRACT_GLOBS
         )
+        self.max_files_per_symbol = max_files_per_symbol
         self._files: dict[str, FileMetadata] = {}
         self._module_to_path: dict[str, str] = {}
         self._symbols_to_files: dict[str, set[str]] = {}
+
+    @staticmethod
+    def _is_indexable_constant(name: str) -> bool:
+        """Filter out short 2-3 char uppercase acronyms unless they contain an underscore."""
+        return name.isupper() and (len(name) >= 4 or "_" in name) and name not in _EXCLUDED_SYMBOLS
 
     def _path_to_module(self, py_file: Path) -> str:
         if self.src_root.is_dir() and py_file.is_relative_to(self.src_root):
@@ -278,19 +285,11 @@ class ASTHotspotScanner:
                         self._symbols_to_files.setdefault(node.name, set()).add(rel_path)
                 elif isinstance(node, ast.Assign) and not is_test:
                     for target in node.targets:
-                        if (
-                            isinstance(target, ast.Name)
-                            and target.id.isupper()
-                            and len(target.id) >= 2
-                            and target.id not in _EXCLUDED_SYMBOLS
-                        ):
+                        if isinstance(target, ast.Name) and self._is_indexable_constant(target.id):
                             self._symbols_to_files.setdefault(target.id, set()).add(rel_path)
                 elif isinstance(node, ast.AnnAssign) and not is_test:
-                    if (
-                        isinstance(node.target, ast.Name)
-                        and node.target.id.isupper()
-                        and len(node.target.id) >= 2
-                        and node.target.id not in _EXCLUDED_SYMBOLS
+                    if isinstance(node.target, ast.Name) and self._is_indexable_constant(
+                        node.target.id
                     ):
                         self._symbols_to_files.setdefault(node.target.id, set()).add(rel_path)
 
@@ -656,15 +655,23 @@ class ASTHotspotScanner:
 
         return tokens
 
-    def resolve_symbols_in_text(self, text: str) -> set[str]:
-        """Extract identifier tokens from text and match against known code symbols."""
+    def resolve_symbols_in_text(
+        self,
+        text: str,
+        max_files_per_symbol: int | None = None,
+    ) -> set[str]:
+        """Extract identifier tokens from text and match against unambiguous code symbols."""
         if not text or not self._symbols_to_files:
             return set()
+        limit = self.max_files_per_symbol if max_files_per_symbol is None else max_files_per_symbol
         tokens = set(re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", text))
         candidate_files: set[str] = set()
         for tok in tokens:
             if tok in self._symbols_to_files and tok not in _EXCLUDED_SYMBOLS:
-                candidate_files.update(self._symbols_to_files[tok])
+                matched_files = self._symbols_to_files[tok]
+                if len(matched_files) > limit:
+                    continue
+                candidate_files.update(matched_files)
         return candidate_files
 
     def link_task_symbols(
@@ -672,34 +679,18 @@ class ASTHotspotScanner:
         task: TaskNode,
         extra_text: str = "",
     ) -> list[str]:
-        """Scan task description/title/notes for symbol references and enrich task files.
+        """Scan task text for symbol references in Impact-Only mode.
 
-        Invariant A (Context-Read vs Target-Write Disambiguation):
-        - If task.write_files is initially empty: resolved symbols identify target files for
-          symbol-only tasks and are added to task.write_files. Symbols found in task.title
-          take precedence over context symbols in task.description.
-        - If task.write_files is already non-empty: resolved symbols from other files represent
-          context-read references (input dependencies). They are added to task.impact_files
-          to enforce Type-2 semantic collision detection (W_A ∩ I_B != ∅) without falsely
-          claiming Spine Locks or polluting task.write_files.
+        Hard invariant: NEVER mutates ``task.write_files``.
+        Resolved files not already in ``task.write_files`` are added strictly to
+        ``task.impact_files`` for Type-2 semantic collision detection. When
+        ``task.write_files`` is empty, non-SPINE candidate paths are also recorded
+        in ``task.suggested_write_files`` as advisory hints.
         """
         if not self._symbols_to_files:
             self.scan()
 
         newly_added: list[str] = []
-
-        # 1. If write_files is empty, prioritize title symbols as primary write targets
-        if not task.write_files and task.title:
-            found_title_files = self.resolve_symbols_in_text(task.title)
-            existing_writes = {
-                norm for wf in task.write_files if (norm := normalize_rel_path(wf))
-            }
-            for file_path in sorted(found_title_files):
-                norm = normalize_rel_path(file_path)
-                if norm and norm not in existing_writes:
-                    task.write_files.append(norm)
-                    existing_writes.add(norm)
-                    newly_added.append(norm)
 
         combined_text = "\n".join(
             filter(
@@ -718,29 +709,31 @@ class ASTHotspotScanner:
                 task.namespace_tokens.append(tok)
 
         found_files = self.resolve_symbols_in_text(combined_text)
-        is_write_empty = not task.write_files
         existing_writes = {
             norm for wf in task.write_files if (norm := normalize_rel_path(wf))
         }
         existing_impacts = {
             norm for imp in task.impact_files if (norm := normalize_rel_path(imp))
         }
+        existing_suggestions = {
+            norm for sg in task.suggested_write_files if (norm := normalize_rel_path(sg))
+        }
 
         for file_path in sorted(found_files):
             norm = normalize_rel_path(file_path)
             if not norm:
                 continue
-            if is_write_empty:
-                if norm not in existing_writes:
-                    task.write_files.append(norm)
-                    existing_writes.add(norm)
-                    newly_added.append(norm)
-            else:
-                # Context-Read symbol: enrich impact_files for semantic collision checking
-                if norm not in existing_writes and norm not in existing_impacts:
-                    task.impact_files.append(norm)
-                    existing_impacts.add(norm)
-                    newly_added.append(norm)
+            if norm not in existing_writes and norm not in existing_impacts:
+                task.impact_files.append(norm)
+                existing_impacts.add(norm)
+                newly_added.append(norm)
+            if not task.write_files and norm not in existing_suggestions:
+                if (
+                    self.classify_file(norm) != FileRole.SPINE
+                    and not is_contract_file(norm, self.contract_globs)
+                ):
+                    task.suggested_write_files.append(norm)
+                    existing_suggestions.add(norm)
 
         return newly_added
 
@@ -749,10 +742,9 @@ class ASTHotspotScanner:
         tasks: Sequence[TaskNode],
         extra_texts: dict[str, str] | None = None,
     ) -> dict[str, list[str]]:
-        """Enrich write_files, impact_files, and namespace_tokens across tasks.
+        """Enrich impact_files, suggested_write_files, and namespace_tokens across tasks.
 
-        Applies the Target-Write vs Context-Read invariant: resolved AST symbols populate
-        write_files only when a task's write surface is empty, otherwise enriching impact_files.
+        Operates strictly in Impact-Only mode without mutating task.write_files.
         """
         if not self._symbols_to_files:
             self.scan()

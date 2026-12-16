@@ -1030,16 +1030,20 @@ def test_symbol_linker_auto_enriches_write_files(tmp_path: Path) -> None:
         write_files=[],
     )
 
-    # Link tasks
+    # Link tasks (Impact-Only: write_files stays empty; impact + suggestions populated)
     added1 = scanner.link_task_symbols(task1)
     assert added1 == ["src/demo/order_service.py"]
-    assert task1.write_files == ["src/demo/order_service.py"]
+    assert task1.write_files == []
+    assert task1.impact_files == ["src/demo/order_service.py"]
+    assert task1.suggested_write_files == ["src/demo/order_service.py"]
 
     added2 = scanner.link_task_symbols(task2)
     assert added2 == ["src/demo/notifier.py"]
-    assert task2.write_files == ["src/demo/notifier.py"]
+    assert task2.write_files == []
+    assert task2.impact_files == ["src/demo/notifier.py"]
+    assert task2.suggested_write_files == ["src/demo/notifier.py"]
 
-    # Verify BSPWaveScheduler automatically links symbols if ast_scanner is provided
+    # Verify BSPWaveScheduler emits UNBOUND_WRITE_SURFACE diagnostic without blocking Wave 0
     task3 = TaskNode(
         id="1-3",
         title="Batch process",
@@ -1048,8 +1052,48 @@ def test_symbol_linker_auto_enriches_write_files(tmp_path: Path) -> None:
     )
     scheduler = BSPWaveScheduler(max_tracks=2, ast_scanner=scanner)
     plan = scheduler.schedule([task3])
-    assert "src/demo/order_service.py" in task3.write_files
+    assert task3.write_files == []
+    assert "src/demo/order_service.py" in task3.impact_files
+    assert "src/demo/order_service.py" in task3.suggested_write_files
+    assert plan.wave_zero_blockers == []
+    assert len(plan.diagnostics) == 1
+    assert plan.diagnostics[0].code == "UNBOUND_WRITE_SURFACE"
+    assert plan.diagnostics[0].task_id == "1-3"
+    assert plan.diagnostics[0].suggested_write_files == ("src/demo/order_service.py",)
     assert len(plan.waves) == 1
+
+
+def test_tests_only_write_scope_ignores_prose_brackets_and_read_only() -> None:
+    """Prose [tests-only] in description and [read-only] do not suppress UNBOUND_WRITE_SURFACE."""
+    t_prose = TaskNode(
+        id="T-PROSE",
+        title="Implement API handler",
+        description="Keep [tests-only] notes in mind during wave execution.",
+        write_files=[],
+    )
+    t_ro = TaskNode(
+        id="T-RO",
+        title="[read-only] Audit contracts",
+        description="Inspect files.",
+        write_files=[],
+    )
+    t_title = TaskNode(
+        id="T-TITLE",
+        title="[tests-only] Add unit tests",
+        description="Cover edge cases.",
+        write_files=[],
+    )
+    t_directive = TaskNode(
+        id="T-DIR",
+        title="Add integration tests",
+        description="Notes:\nwrite-scope: tests-only\n",
+        write_files=[],
+    )
+
+    scheduler = BSPWaveScheduler(max_tracks=4)
+    plan = scheduler.schedule([t_prose, t_ro, t_title, t_directive])
+    diag_ids = [d.task_id for d in plan.diagnostics if d.code == "UNBOUND_WRITE_SURFACE"]
+    assert diag_ids == ["T-PROSE", "T-RO"]
 
 
 def test_contract_and_schema_globs_spine_separation() -> None:

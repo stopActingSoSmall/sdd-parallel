@@ -97,11 +97,14 @@ def test_cli_prepare_blocks_when_epic_context_missing(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     (plan_dir / "epics.md").write_text(
-        "## Epic 11: Auth\n### Story 11-1: Auth\n### Story 11-2: Session\n",
+        "## Epic 11: Auth\n"
+        "### Story 11-1: Auth (`src/auth.py`)\n"
+        "### Story 11-2: Session (`src/session.py`)\n",
         encoding="utf-8",
     )
     (tmp_path / "src").mkdir(parents=True)
     (tmp_path / "src" / "auth.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "src" / "session.py").write_text("y = 1\n", encoding="utf-8")
 
     subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
     subprocess.run(["git", "commit", "-m", "initial commit"], cwd=tmp_path, check=True)
@@ -123,7 +126,15 @@ def test_cli_prepare_blocks_when_epic_context_missing(tmp_path: Path) -> None:
     )
 
     # 3. Run prepare dry-run -> must succeed with exit code 0
-    rc_dry = main(["prepare", "--repo", str(tmp_path), "--wave", "1", "--dry-run"])
+    rc_dry = main([
+        "prepare",
+        "--repo",
+        str(tmp_path),
+        "--wave",
+        "1",
+        "--dry-run",
+        "--allow-empty-write-surface",
+    ])
     assert rc_dry == 0
 
 
@@ -247,7 +258,9 @@ def test_cli_prepare_antigravity_layout_flag(tmp_path: Path) -> None:
     (impl_dir / "sprint-status.yaml").write_text(
         "development_status:\n  1-1-test: ready-for-dev\n", encoding="utf-8"
     )
-    (plan_dir / "epics.md").write_text("## Epic 1: Test\n### Story 1-1: Test\n", encoding="utf-8")
+    (plan_dir / "epics.md").write_text(
+        "## Epic 1: Test\n### Story 1-1: Test (`src/test.py`)\n", encoding="utf-8"
+    )
     (plan_dir / "epic-1-context.md").write_text("# Context 1\n", encoding="utf-8")
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "test.py").write_text("a = 1\n", encoding="utf-8")
@@ -268,6 +281,7 @@ def test_cli_prepare_antigravity_layout_flag(tmp_path: Path) -> None:
                 "1",
                 "--dry-run",
                 "--antigravity-layout",
+                "--allow-empty-write-surface",
             ]
         )
 
@@ -289,7 +303,9 @@ def test_cli_autopilot_antigravity_layout_flag(tmp_path: Path) -> None:
     (impl_dir / "sprint-status.yaml").write_text(
         "development_status:\n  1-1-test: ready-for-dev\n", encoding="utf-8"
     )
-    (plan_dir / "epics.md").write_text("## Epic 1: Test\n### Story 1-1: Test\n", encoding="utf-8")
+    (plan_dir / "epics.md").write_text(
+        "## Epic 1: Test\n### Story 1-1: Test (`src/test.py`)\n", encoding="utf-8"
+    )
     (plan_dir / "epic-1-context.md").write_text("# Context 1\n", encoding="utf-8")
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "test.py").write_text("a = 1\n", encoding="utf-8")

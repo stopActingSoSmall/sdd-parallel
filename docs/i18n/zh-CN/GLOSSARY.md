@@ -82,7 +82,7 @@ _Avoid_: regular file, leaf file
 _Avoid_: line-level scope, function lock
 
 **Symbol Linking**:
-将 **TaskNode** 规范中提及的类名、函数名或模块符号名静态解析为仓库文件路径：若该任务的 **Write Surface** 为空，则解析出的文件用于扩展其 **Write Surface**；若其 **Write Surface** 已明确定义，则额外引用的符号仅加入其 **Impact Radius**，以避免虚假串行化。
+将 **TaskNode** 规范中提及的类名、函数/方法名及经筛选的大写常量名静态解析为仓库文件路径，并对多文件同名符号执行歧义剪枝；该机制严格以仅影响（Impact-Only）模式运行，仅将解析结果加入 **Impact Radius**，绝不修改 **Write Surface**，并在 **Write Surface** 为空时提供非 **Spine File** 路径建议（在准备 **Track Slot** 前按 **Wave** 拦截检查）。
 _Avoid_: fuzzy matching, text search
 
 **Impact Radius**:
@@ -233,7 +233,7 @@ _Avoid_: telemetry log, trace dump
 
 - 一个仓库中可能包含来自多个 **SDD Kit** 框架的工件；核心会激活一个 **SDD Kit**，并针对任何非活跃的 **SDD Kit** 目录发出共存诊断。
 - 每个 **SDD Kit** 由且仅由一个 **Kit Adapter** 桥接，负责将其工件转换为按 **Epic** 分组的 **TaskNode** 单元、识别其 **Status Tracker** 文件并保护其 **Protected Contract** 文件。
-- 每个 **TaskNode** 声明一个 **TaskStatus**、一个 **Write Surface**、一个 **Read Surface** 以及 **TaskStructuralSignals**；当 **Write Surface** 为空时，**Symbol Linking** 会扩展其 **Write Surface**，而当 **Write Surface** 已定义时，则填充其 **Impact Radius**。
+- 每个 **TaskNode** 声明一个 **TaskStatus**、一个 **Write Surface**、一个 **Read Surface** 以及 **TaskStructuralSignals**；**Symbol Linking** 仅填充其 **Impact Radius**（绝不修改 **Write Surface**），并在 **Write Surface** 为空时发出建议路径，在准备 **Track Slot** 前按 **Wave** 进行门禁检查。
 - 每个仓库文件都会获得一个 **FileRole**（**Spine File**、**Additive Registry** 或 **Standard Module**），而有序连续目录则归组为 **Spine Bucket**。
 - 重叠的 **Write Surface** 集合会产生 **Type-1 Collision**，除非经由 **Additive Registry** 或 **Intra-File Function Isolation** 实现隔离；跨 **Impact Radius**、**Spine Bucket**、**Namespace Token** 或 **TaskIntentVector** 的语义交互则会产生 **Type-2 Collision**。
 - 每一项依赖关系、**Type-1 Collision** 以及规划前 **Type-2 Collision**（包括由 **Intent Collision Classifier** 预测的碰撞）都会成为 **WavePlan** 中的一条 **ConflictEdge**。
@@ -251,10 +251,10 @@ _Avoid_: telemetry log, trace dump
 ### 1. 多套件接入、契约与符号链接
 
 > **开发者:** “这个仓库里还留着一个 **SDD Kit** 的旧工件，而当前的活跃路线图位于另一个 **SDD Kit** 中。而且新的 **TaskNode** 描述里没有列出文件路径——只写了类名。”
-> **领域专家:** “核心会检测到这两个套件，仅激活包含未完成 **TaskNode** 单元的那个 **SDD Kit**，并给出共存警告。它的 **Kit Adapter** 会加载这些任务，然后 **Symbol Linking** 会把那些类名解析到空的 **Write Surface** 中。”
+> **领域专家:** “核心会检测到这两个套件，仅激活包含未完成 **TaskNode** 单元的那个 **SDD Kit**，并给出共存警告。它的 **Kit Adapter** 会加载这些任务，然后 **Symbol Linking** 仅将这些路径放入 **Impact Radius** 并为空的 **Write Surface** 提供建议路径，以便在准备 **Track Slot** 之前显式声明目标文件。”
 >
 > **开发者:** “等等——如果某个 **TaskNode** 已经有了显式的 **Write Surface**，而它的文本里又提到了来自某个 **Spine File** 的核心数据模型类，会怎么样？”
-> **领域专家:** “由于它的 **Write Surface** 已经填充，**Symbol Linking** 会把那个被间接引用的 **Spine File** 放入 **Impact Radius** 而不是 **Write Surface**，从而避免虚假串行化。还要记住：虽然 **Status Tracker** 会按 **SDD Kit** 进行协调合并，但 **Epic** 的 **Protected Contract** 在整个 **Wave** 期间都保持只读锁定。”
+> **领域专家:** “由于 **Symbol Linking** 绝不修改 **Write Surface**，该间接引用的 **Spine File** 只会进入 **Impact Radius** 而不会进入 **Write Surface**，从而避免虚假的 **ConflictEdge**。还要记住：虽然 **Status Tracker** 会按 **SDD Kit** 进行协调合并，但 **Epic** 的 **Protected Contract** 在整个 **Wave** 期间都保持只读锁定。”
 
 ### 2. 无文件重叠的碰撞规划
 

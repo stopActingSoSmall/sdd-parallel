@@ -285,8 +285,23 @@ def _evaluate_target_file_access(
             )
         return HookDecision(decision="deny", reason=deny_reason)
 
-    # 2. Allowed glob check
-    if lock.allowed_write_globs and not _matches_any_glob(rel_posix, lock.allowed_write_globs):
+    # 2. Allowed glob check (fail-closed on empty Allowed Write Scope)
+    if not lock.allowed_write_globs:
+        deny_reason = (
+            f"BLAST RADIUS VIOLATION: File '{rel_posix}' blocked due to "
+            f"empty Allowed Write Scope (fail-closed) in Wave {lock.wave_id} / {lock.track_id}."
+        )
+        if record_escalation:
+            sid = lock.stories[0] if lock.stories else ""
+            record_scope_escalation(
+                target_dir=worktree_root,
+                story_id=sid,
+                requested_file=rel_posix,
+                reason=deny_reason,
+            )
+        return HookDecision(decision="deny", reason=deny_reason)
+
+    if not _matches_any_glob(rel_posix, lock.allowed_write_globs):
         deny_reason = (
             f"BLAST RADIUS VIOLATION: File '{rel_posix}' is outside the declared "
             f"Allowed Write Scope of Wave {lock.wave_id} / {lock.track_id}. "
@@ -375,10 +390,13 @@ def _evaluate_command_access(
                 )
             return HookDecision(decision="deny", reason=deny_reason)
 
-    # Check 2: Redirections (e.g. echo 'foo' > path or >> path)
-    redirect_matches = re.findall(r"(?:>>|>)\s*([^\s;&|\'\"]+)", cmd_str)
-    for raw_target in redirect_matches:
-        cleaned_target = raw_target.strip().strip("'\"")
+    # Check 2: Redirections (e.g. echo 'foo' > path, >> "path", or > 'path')
+    redirect_matches = re.findall(
+        r"(?:>>|>)\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s;&|'\"]+))",
+        cmd_str,
+    )
+    for match in redirect_matches:
+        cleaned_target = (match[0] or match[1] or match[2]).strip()
         if not cleaned_target:
             continue
         if cleaned_target in {"$null", "/dev/null", "NUL", "nul"} or cleaned_target.startswith("&"):
@@ -416,7 +434,22 @@ def _evaluate_command_access(
                 )
             return HookDecision(decision="deny", reason=deny_reason)
 
-        if lock.allowed_write_globs and not _matches_any_glob(rel_posix, lock.allowed_write_globs):
+        if not lock.allowed_write_globs:
+            deny_reason = (
+                f"BLAST RADIUS VIOLATION (Terminal Guard): Target '{rel_posix}' blocked due to "
+                "empty Allowed Write Scope (fail-closed)."
+            )
+            if record_escalation:
+                sid = lock.stories[0] if lock.stories else ""
+                record_scope_escalation(
+                    target_dir=worktree_root,
+                    story_id=sid,
+                    requested_file=rel_posix,
+                    reason=deny_reason,
+                )
+            return HookDecision(decision="deny", reason=deny_reason)
+
+        if not _matches_any_glob(rel_posix, lock.allowed_write_globs):
             deny_reason = (
                 f"BLAST RADIUS VIOLATION (Terminal Guard): Target '{rel_posix}' is outside "
                 "declared Allowed Write Scope."
@@ -430,6 +463,26 @@ def _evaluate_command_access(
                     reason=deny_reason,
                 )
             return HookDecision(decision="deny", reason=deny_reason)
+
+    # Check 3: Non-redirection mutating commands fail closed on empty Allowed Write Scope
+    if not lock.allowed_write_globs and any(
+        ind in cmd_str or ind in norm_cmd or ind in normalized_bin_cmd
+        for ind in _CMD_WRITE_INDICATORS
+        if ind not in {">", ">>"}
+    ):
+        deny_reason = (
+            "BLAST RADIUS VIOLATION (Terminal Guard): Mutating command blocked: "
+            "empty Allowed Write Scope (fail-closed)."
+        )
+        if record_escalation:
+            sid = lock.stories[0] if lock.stories else ""
+            record_scope_escalation(
+                target_dir=worktree_root,
+                story_id=sid,
+                requested_file="<command>",
+                reason=deny_reason,
+            )
+        return HookDecision(decision="deny", reason=deny_reason)
 
     return HookDecision(decision="allow")
 

@@ -82,7 +82,7 @@ _Avoid_: regular file, leaf file
 _Avoid_: line-level scope, function lock
 
 **Symbol Linking**:
-**TaskNode** の仕様に記載されたクラス、関数、またはモジュールシンボル名をリポジトリファイルパスへ静的に解決する処理。タスクの **Write Surface** が空であれば解決されたファイルで **Write Surface** を拡張し、**Write Surface** がすでに明示されている場合は、誤った直列化を防ぐため追加で参照されたシンボルを **Impact Radius** のみに追加する。
+**TaskNode** の仕様に記載されたクラス、関数/メソッド、およびフィルタリングされた大文字定数名をリポジトリファイルパスへ静的に解決し、複数ファイルにまたがる曖昧なシンボルを枝刈りする処理。厳格に Impact-Only モードで動作し、解決されたファイルは **Impact Radius** にのみ追加して **Write Surface** を変更せず、**Write Surface** が空の場合は **Spine File** 以外の推奨パスを提示する（**Track Slot** 準備前に **Wave** ごとにゲート検査される）。
 _Avoid_: fuzzy matching, text search
 
 **Impact Radius**:
@@ -233,7 +233,7 @@ _Avoid_: telemetry log, trace dump
 
 - 1つのリポジトリに複数の **SDD Kit** フレームワークの成果物が含まれる場合がある；コアは1つの **SDD Kit** を有効化し、非アクティブな **SDD Kit** ディレクトリに対して共存診断を出力する。
 - 1つの **SDD Kit** はちょうど1つの **Kit Adapter** によって仲介され、その成果物を **Epic** ごとにグループ化された **TaskNode** へと変換し、**Status Tracker** ファイルを特定し、**Protected Contract** ファイルを保護する。
-- すべての **TaskNode** は **TaskStatus**、**Write Surface**、**Read Surface**、および **TaskStructuralSignals** を宣言する；**Symbol Linking** は **Write Surface** が空であればそれを拡張し、**Write Surface** がすでに定義されていれば **Impact Radius** を補完する。
+- すべての **TaskNode** は **TaskStatus**、**Write Surface**、**Read Surface**、および **TaskStructuralSignals** を宣言する；**Symbol Linking** は **Impact Radius** のみを補完し（**Write Surface** は変更しない）、**Write Surface** が空の場合は推奨パスを提示して **Track Slot** 準備前に **Wave** ごとに検査される。
 - すべてのリポジトリファイルには **FileRole**（**Spine File**、**Additive Registry**、または **Standard Module**）が割り当てられ、順序付けられた連番ディレクトリは **Spine Bucket** としてグループ化される。
 - 重複する **Write Surface** の集合は **Additive Registry** または **Intra-File Function Isolation** によって隔離されない限り **Type-1 Collision** を生じさせ、**Impact Radius**、**Spine Bucket**、**Namespace Token**、または **TaskIntentVector** を跨ぐ意味的相互作用は **Type-2 Collision** を生じさせる。
 - すべての依存関係、**Type-1 Collision**、および事前計画された **Type-2 Collision**（**Intent Collision Classifier** により予測されたものを含む）は、**WavePlan** 内の **ConflictEdge** となる。
@@ -251,10 +251,10 @@ _Avoid_: telemetry log, trace dump
 ### 1. マルチキット取り込み、コントラクト、およびシンボルリンク
 
 > **開発者:** 「このリポジトリにはある **SDD Kit** の古い成果物がまだ残っていて、アクティブなロードマップは別の **SDD Kit** にあります。それに新しい **TaskNode** の説明にはファイルパスがなく、クラス名しか書かれていません。」
-> **ドメインエキスパート:** 「コアは両方を検出し、未完了の **TaskNode** を持つ **SDD Kit** のみを有効化して共存の警告を出します。その **Kit Adapter** がタスクを読み込み、**Symbol Linking** がそれらのクラス名を空の **Write Surface** へと解決します。」
+> **ドメインエキスパート:** 「コアは両方を検出し、未完了の **TaskNode** を持つ **SDD Kit** のみを有効化して共存の警告を出します。その **Kit Adapter** がタスクを読み込み、**Symbol Linking** は解決されたパスを **Impact Radius** にのみ配置し、**Track Slot** 準備前に空の **Write Surface** に対する推奨パスを提示します。」
 >
 > **開発者:** 「待ってください——もし **TaskNode** にすでに明示的な **Write Surface** があり、さらに本文中で **Spine File** のコアデータモデルクラスに言及していたらどうなりますか？」
-> **ドメインエキスパート:** 「**Write Surface** がすでに埋まっているため、**Symbol Linking** は間接的に参照されたその **Spine File** を **Write Surface** ではなく **Impact Radius** に配置し、誤った直列化を回避します。また、**Status Tracker** は **SDD Kit** ごとに調停される一方で、**Epic** の **Protected Contract** は **Wave** の期間中ずっと読み取り専用でロックされる点も覚えておいてください。」
+> **ドメインエキスパート:** 「**Symbol Linking** は **Write Surface** を決して変更しないため、間接的に参照されたその **Spine File** は **Write Surface** ではなく **Impact Radius** のみに配置され、誤った **ConflictEdge** を回避します。また、**Status Tracker** は **SDD Kit** ごとに調停される一方で、**Epic** の **Protected Contract** は **Wave** の期間中ずっと読み取り専用でロックされる点も覚えておいてください。」
 
 ### 2. ファイル重複なしの衝突計画
 

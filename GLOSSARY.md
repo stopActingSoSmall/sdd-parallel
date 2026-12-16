@@ -99,7 +99,7 @@ Code: `SDDAdapterProtocol.get_forbidden_files`, `LockManifest.forbidden_files` (
 | **Type-2 Collision** | Conflict class | No (merges cleanly, breaks semantics) | Semantic overlap across classes A–H (**Impact Radius**, **Spine Bucket**, **Namespace Token**, **TaskIntentVector**) | **ConflictEdge** or **Pre-Merge AST Diff Gate** block |
 | **Impact Radius** | File set | — | Downstream callers/importers around **Write Surface** | Overlap with another **Write Surface** triggers **Type-2 Collision** |
 | **Namespace Token** | Interface identifier | — | Shared global CLI flag, env var, or HTTP route | Match triggers **Type-2 Collision** (**undirected ConflictEdge**) |
-| **Symbol Linking** | Static resolver | — | Maps spec symbol names to repository file paths | Populates empty **Write Surface**, or adds to **Impact Radius** if non-empty |
+| **Symbol Linking** | Static resolver | — | Maps spec class, function, and constant names (with ambiguity pruning) to repository paths | Adds resolved files strictly to **Impact Radius**; emits advisory suggestions when **Write Surface** is empty |
 
 **FileRole**:
 The architectural classification of a repository file—**Spine File**, **Additive Registry**, or **Standard Module**—that determines whether multiple **TaskNode** units may include it in their **Write Surface** in the same **Wave**.
@@ -137,10 +137,10 @@ _Avoid_: line-level scope, function lock
 Code: `ASTHotspotScanner.are_functions_isolated`, `BSPWaveScheduler._has_isolated_function_scope`
 
 **Symbol Linking**:
-Static resolution of class, function, or module symbol names mentioned in a **TaskNode**'s specification into repository file paths.
-Rule: Resolved files expand an empty **Write Surface**, whereas for an already explicit **Write Surface** they populate only the task's **Impact Radius** to prevent false **ConflictEdge** constraints.
+Static resolution of class, function/method, and filtered uppercase constant names mentioned in a **TaskNode**'s specification into repository file paths, with ambiguity pruning across multi-file symbols.
+Rule: Operating strictly in Impact-Only mode, it adds resolved files solely to **Impact Radius**, never mutates **Write Surface**, and surfaces advisory non-**Spine File** path suggestions when **Write Surface** is empty (guarded per **Wave** before **Track Slot** provisioning).
 _Avoid_: fuzzy matching, text search
-Code: `ASTHotspotScanner.link_tasks`, `ASTHotspotScanner.resolve_symbols_in_text`
+Code: `ASTHotspotScanner.link_tasks`, `ASTHotspotScanner.resolve_symbols_in_text`, `TaskNode.suggested_write_files`
 
 **Impact Radius**:
 The set of repository modules in the call- and import-graph neighborhood surrounding a **TaskNode**'s **Write Surface** that can be semantically affected by its changes.
@@ -368,7 +368,7 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 
 - A repository may contain artifacts from multiple **SDD Kit** frameworks; the core activates one **SDD Kit** and emits coexistence diagnostics for any inactive **SDD Kit** directories.
 - An **SDD Kit** is bridged by exactly one **Kit Adapter**, which translates its artifacts into **TaskNode** units grouped by **Epic**, identifies its **Status Tracker** files, and protects its **Protected Contract** files.
-- Every **TaskNode** declares a **TaskStatus**, a **Write Surface**, a **Read Surface**, and **TaskStructuralSignals**; **Symbol Linking** expands its **Write Surface** when empty or populates its **Impact Radius** when **Write Surface** is already defined.
+- Every **TaskNode** declares a **TaskStatus**, a **Write Surface**, a **Read Surface**, and **TaskStructuralSignals**; **Symbol Linking** populates only its **Impact Radius** (never mutating **Write Surface**) and surfaces advisory suggestions when **Write Surface** is empty, guarded per **Wave** before **Track Slot** provisioning.
 - Every repository file receives a **FileRole** (**Spine File**, **Additive Registry**, or **Standard Module**), and ordered sequential directories are grouped as a **Spine Bucket**.
 - **TaskNode** units sharing a **Spine File** or **Spine Bucket** in their **Write Surface** run **in different Waves in a fixed order** via a **directed ConflictEdge**; units sharing a **Standard Module** run **in different Waves** via an **undirected ConflictEdge** (**Type-1 Collision**) unless **Intra-File Function Isolation** holds; units sharing an **Additive Registry** may run **in the same Wave**.
 - Semantic interactions across **Impact Radius**, **Namespace Token**, or **TaskIntentVector** trigger a **Type-2 Collision** and place tasks **in different Waves** via an **undirected ConflictEdge** (including predictions by an **Intent Collision Classifier**).
@@ -386,10 +386,10 @@ Code: `WaveRunManifest`, `harvest_wave_manifest`, `save_wave_manifest`
 ### 1. Multi-kit ingestion, contracts, and symbol linking
 
 > **Dev:** "This repo still has old artifacts from one **SDD Kit**, while the active roadmap lives in another **SDD Kit**. And the new **TaskNode** descriptions don't list file paths—only class names."
-> **Domain expert:** "The core detects both, activates only the **SDD Kit** with unfinished **TaskNode** units, and warns about coexistence. Its **Kit Adapter** loads the tasks, and **Symbol Linking** resolves those class names into the empty **Write Surface**."
+> **Domain expert:** "The core detects both, activates only the **SDD Kit** with unfinished **TaskNode** units, and warns about coexistence. Its **Kit Adapter** loads the tasks, and **Symbol Linking** places those resolved paths into **Impact Radius** and emits advisory suggestions for the empty **Write Surface** so the developer can declare explicit targets before **Track Slot** provisioning."
 >
 > **Dev:** "Wait—what if a **TaskNode** already has an explicit **Write Surface**, and its text also mentions a core data model class from a **Spine File**?"
-> **Domain expert:** "Because its **Write Surface** is already populated, **Symbol Linking** places that indirectly referenced **Spine File** into **Impact Radius** instead of **Write Surface**, avoiding a false **ConflictEdge**. And remember: while the **Status Tracker** is reconciled per **SDD Kit**, the **Epic**'s **Protected Contract** stays locked **read-only** **during a Wave**."
+> **Domain expert:** "Because **Symbol Linking** never mutates **Write Surface**, that indirectly referenced **Spine File** goes strictly into **Impact Radius** instead of **Write Surface**, avoiding a false **ConflictEdge**. And remember: while the **Status Tracker** is reconciled per **SDD Kit**, the **Epic**'s **Protected Contract** stays locked **read-only** **during a Wave**."
 
 ### 2. Planning collisions without file overlap
 

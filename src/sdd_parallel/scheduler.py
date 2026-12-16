@@ -13,13 +13,16 @@ from sdd_parallel.models import (
     ConflictEdge,
     ConflictType,
     FileRole,
+    PlanDiagnostic,
     TaskNode,
+    TaskStatus,
     TaskStructuralSignals,
     Wave,
     WavePlan,
     WaveTrack,
     extract_spine_bucket,
     is_contract_file,
+    is_tests_only_write_scope,
     normalize_rel_path,
 )
 
@@ -440,6 +443,7 @@ class BSPWaveScheduler:
             wave_num += 1
 
         spine_files, additive_registries = self._collect_role_files(tasks)
+        diagnostics = self._collect_plan_diagnostics(waves, tasks)
 
         plan = WavePlan(
             sdd_kit=sdd_kit,
@@ -449,6 +453,7 @@ class BSPWaveScheduler:
             spine_files=spine_files,
             additive_registries=additive_registries,
             tasks=list(tasks),
+            diagnostics=diagnostics,
         )
 
         # Enforce 100% Task Coverage Invariant
@@ -457,6 +462,44 @@ class BSPWaveScheduler:
             raise CoverageInvariantError(f"Tasks lost during scheduling: {sorted(missing)}")
 
         return plan
+
+    @staticmethod
+    def _collect_plan_diagnostics(
+        waves: Sequence[Wave],
+        tasks: Sequence[TaskNode],
+    ) -> list[PlanDiagnostic]:
+        """Collect per-wave diagnostics for unfinished tasks with an empty Write Surface."""
+        task_map = {t.id: t for t in tasks}
+        diagnostics: list[PlanDiagnostic] = []
+        for wave in waves:
+            for tid in wave.all_task_ids:
+                task = task_map.get(tid)
+                if task is None:
+                    continue
+                if (
+                    task.status != TaskStatus.DONE
+                    and not task.write_files
+                    and not is_tests_only_write_scope(task)
+                ):
+                    suggestions = tuple(task.suggested_write_files)
+                    hint = (
+                        f" Suggested Write Surface: {', '.join(suggestions)}."
+                        if suggestions
+                        else ""
+                    )
+                    diagnostics.append(
+                        PlanDiagnostic(
+                            code="UNBOUND_WRITE_SURFACE",
+                            task_id=task.id,
+                            wave_id=wave.wave_number,
+                            message=(
+                                f"Task '{task.id}' in Wave {wave.wave_number} has empty "
+                                f"Write Surface.{hint}"
+                            ),
+                            suggested_write_files=suggestions,
+                        )
+                    )
+        return diagnostics
 
     def _collect_role_files(self, tasks: Sequence[TaskNode]) -> tuple[list[str], list[str]]:
         """Collect sorted SPINE and ADDITIVE_REGISTRY write files across tasks."""
@@ -562,6 +605,7 @@ class BSPWaveScheduler:
                 spine_files=spine_files,
                 additive_registries=additive_registries,
                 tasks=all_tasks,
+                diagnostics=self._collect_plan_diagnostics(prefix_waves, all_tasks),
             )
 
         sub_plan = self.schedule(
@@ -590,6 +634,7 @@ class BSPWaveScheduler:
             spine_files=spine_files,
             additive_registries=additive_registries,
             tasks=all_tasks,
+            diagnostics=self._collect_plan_diagnostics(all_waves, all_tasks),
         )
 
         task_order = [t.id for t in all_tasks]
@@ -639,6 +684,20 @@ class BSPWaveScheduler:
             lines.append("## ⚠️ Wave 0 Blockers (Must Resolve Before Wave 1)")
             for blocker in plan.wave_zero_blockers:
                 lines.append(f"- [ ] {blocker}")
+            lines.append("")
+
+        if plan.diagnostics:
+            lines.append("## ⚠️ Plan Diagnostics")
+            for diag in plan.diagnostics:
+                sug = (
+                    f" (suggested: {', '.join(f'`{s}`' for s in diag.suggested_write_files)})"
+                    if diag.suggested_write_files
+                    else ""
+                )
+                lines.append(
+                    f"- **{diag.code}** [Wave {diag.wave_id} / `{diag.task_id}`]: "
+                    f"{diag.message}{sug}"
+                )
             lines.append("")
 
         lines.extend(
