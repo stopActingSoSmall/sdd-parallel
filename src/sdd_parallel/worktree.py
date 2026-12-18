@@ -1012,7 +1012,7 @@ class WorktreeManager:
         (wt / "ACTIVE_TRACK.md").write_text("\n".join(hud_lines), encoding="utf-8")
 
         # 5. Provision harness-specific worktree configurations & exclusions
-        harness_excludes = provision_worktree_harnesses(wt)
+        harness_excludes = provision_worktree_harnesses(wt, repo_root=self.repo_root)
         combined_excludes = list(extra_exclude_entries) if extra_exclude_entries else []
         for entry in harness_excludes:
             if entry not in combined_excludes:

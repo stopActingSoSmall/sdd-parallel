@@ -291,6 +291,8 @@ All Depth-0 CLI runners are defined in `src/sdd_parallel/harnesses.py`:
 | `codex` (`codex`) | `.codex/hooks.json` (`hooks.PreToolUse` for `Bash`, `shell`, `exec_command`, `apply_patch`), `--json` `thread_id`, POSIX `workspace-write` / Windows `danger-full-access` | `CI-Certified` (`tests/test_codex_harness_e2e.py`, `0.174.0` + `latest`) |
 | `antigravity` (`agy`) | Portable plugin bundle (`sdd-parallel install-plugin`: `hooks.json` `"sdd-parallel-guard"`, `agy plugin validate --strict` clean) | `Contract-Verified` (`_validate_antigravity_contract`) |
 
+> **Recommended runtime:** Claude Code `>= 2.1.352` (fixes `claude -p` thinking truncation & worktree mount deletion), Codex CLI `>= 0.179.0` (hardened sandbox approval boundaries); Beads `>= 1.4.0` requires running `bd migrate schema` on legacy 1.3.x DBs.
+
 ---
 
 ## 5. Extension Protocol (Adding a New Framework)
