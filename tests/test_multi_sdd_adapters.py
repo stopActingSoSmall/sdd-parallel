@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -2159,5 +2160,60 @@ def test_spec_kit_get_forbidden_files_protects_research_quickstart_and_contracts
     assert ".specify/specs/002-legacy/spec.md" in forbidden
     assert ".specify/specs/002-legacy/research.md" not in forbidden
     assert ".specify/specs/002-legacy/quickstart.md" not in forbidden
+
+
+def test_beads_v1_4_schema_migration_raises_on_export_and_warns_on_merge(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Beads v1.4.0 (v66) schema mismatch fails closed on export and warns clearly on merge."""
+    beads_dir = tmp_path / ".beads"
+    beads_dir.mkdir(parents=True)
+    (beads_dir / "config.yaml").write_text("prefix: bd\n", encoding="utf-8")
+
+    def fake_export_migration(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            args=args[0],
+            returncode=1,
+            stdout="",
+            stderr="Error: database schema v65 is outdated (requires v66); run `bd migrate schema`",
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_export_migration)
+    adapter = BeadsAdapter(tmp_path)
+
+    with pytest.raises(RuntimeError, match="bd migrate schema"):
+        adapter._try_export_from_bd_cli()
+
+    with pytest.raises(RuntimeError, match="bd migrate schema"):
+        adapter.load_tasks()
+
+    # Non-migration export errors preserve graceful fallback with a warning
+    def fake_export_other_err(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            args=args[0],
+            returncode=2,
+            stdout="",
+            stderr="database lock timeout",
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_export_other_err)
+    with caplog.at_level(logging.WARNING):
+        assert adapter._try_export_from_bd_cli() == []
+    assert any("bd export failed" in rec.message for rec in caplog.records)
+
+    # update_state_on_merge logs explicit bd migrate schema warning instead of swallowing
+    caplog.clear()
+    issues_file = beads_dir / "beads.jsonl"
+    issues_file.write_text('{"id": "bd-1", "status": "closed"}\n', encoding="utf-8")
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/bd" if name == "bd" else None)
+    monkeypatch.setattr(subprocess, "run", fake_export_migration)
+
+    with caplog.at_level(logging.WARNING):
+        result = adapter.update_state_on_merge(1, ["bd-1"])
+    assert result is None
+    assert any("bd migrate schema" in rec.message for rec in caplog.records)
+
 
 

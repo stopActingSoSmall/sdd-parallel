@@ -7,7 +7,7 @@ import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from sdd_parallel.models import EffortTier
 from sdd_parallel.plugin_installer import (
@@ -21,6 +21,14 @@ HookProtocol = Literal["antigravity", "claude-code", "codex", "plugin-ts", "none
 SupportTier = Literal["ci-certified", "contract-verified", "experimental"]
 
 
+class WorktreeProvisioner(Protocol):
+    """Callable contract for harness worktree provisioning."""
+
+    def __call__(
+        self, worktree_path: Path, repo_root: Path | None = None
+    ) -> tuple[str, ...]: ...
+
+
 @dataclass(frozen=True)
 class HarnessSpec:
     """Declarative specification for a supported Depth-0 AI coding harness CLI."""
@@ -30,7 +38,7 @@ class HarnessSpec:
     model_map: Mapping[EffortTier, str]
     build_argv: Callable[[str, str, EffortTier, Path, str], list[str]]
     build_env: Callable[[EffortTier, Path], dict[str, str]] | None = None
-    provision_worktree: Callable[[Path], tuple[str, ...]] | None = None
+    provision_worktree: WorktreeProvisioner | None = None
     install_global_plugin: Callable[[Path | None, Path | None], dict[str, str]] | None = None
     validate_contract: Callable[[Path], list[str]] | None = None
     hook_protocol: HookProtocol = "none"
@@ -88,12 +96,65 @@ def _build_claude_env(effort: EffortTier, worktree_path: Path) -> dict[str, str]
         "CLAUDE_CODE_PLUGIN_DIR_WATCH": "0",
         "CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND": "1",
         "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1",
+        "CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP": "1",
     }
 
 
-def _provision_claude_worktree(worktree_path: Path) -> tuple[str, ...]:
+def _resolve_repo_root_from_worktree(worktree_path: Path) -> Path | None:
+    """Resolve the parent repository root from a linked git worktree's .git pointer."""
+    dot_git = worktree_path / ".git"
+    if not dot_git.is_file():
+        return None
+    try:
+        raw_text = dot_git.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not raw_text.startswith("gitdir:"):
+        return None
+    raw_gitdir = raw_text.split("gitdir:", 1)[1].strip()
+    if not raw_gitdir:
+        return None
+    gitdir = Path(raw_gitdir)
+    if not gitdir.is_absolute():
+        gitdir = (worktree_path / gitdir).resolve()
+    else:
+        gitdir = gitdir.resolve()
+
+    commondir_file = gitdir / "commondir"
+    if commondir_file.is_file():
+        try:
+            common_raw = commondir_file.read_text(encoding="utf-8").strip()
+            if common_raw:
+                common_path = Path(common_raw)
+                if not common_path.is_absolute():
+                    common_path = (gitdir / common_path).resolve()
+                else:
+                    common_path = common_path.resolve()
+                if common_path.name == ".git":
+                    return common_path.parent.resolve()
+        except OSError:
+            pass
+
+    if gitdir.parent.name == "worktrees" and gitdir.parent.parent.name == ".git":
+        return gitdir.parent.parent.parent.resolve()
+    return None
+
+
+def _provision_claude_worktree(
+    worktree_path: Path,
+    repo_root: Path | None = None,
+    *,
+    claude_config_path: Path | None = None,
+) -> tuple[str, ...]:
     configure_claude_settings(worktree_path)
-    ensure_claude_folder_trust(worktree_path)
+    ensure_claude_folder_trust(worktree_path, claude_config_path=claude_config_path)
+    resolved_root = (
+        repo_root.resolve()
+        if repo_root is not None
+        else _resolve_repo_root_from_worktree(worktree_path)
+    )
+    if resolved_root is not None and resolved_root != worktree_path.resolve():
+        ensure_claude_folder_trust(resolved_root, claude_config_path=claude_config_path)
     return (".claude/", ".claude/settings.local.json")
 
 
@@ -113,6 +174,7 @@ def _build_codex_argv(
         worktree_path.as_posix(),
         "--sandbox",
         sandbox_mode,
+        # TODO(v0.2.6/codex): track -c deprecation (#65357) when codex >= 0.175.0 is available
         "-c",
         'approval_policy="never"',
         "--trust",
@@ -181,7 +243,11 @@ def _configure_codex_hooks(target_dir: Path) -> Path:
     return hooks_file
 
 
-def _provision_codex_worktree(worktree_path: Path) -> tuple[str, ...]:
+def _provision_codex_worktree(
+    worktree_path: Path,
+    repo_root: Path | None = None,
+) -> tuple[str, ...]:
+    del repo_root
     _configure_codex_hooks(worktree_path)
     return (".codex/", ".codex/hooks.json")
 
@@ -441,13 +507,16 @@ def build_harness_launch(
     return argv, env
 
 
-def provision_worktree_harnesses(worktree_path: Path) -> list[str]:
+def provision_worktree_harnesses(
+    worktree_path: Path,
+    repo_root: Path | None = None,
+) -> list[str]:
     """Run worktree provisioning for all registered harnesses and return exclude paths."""
     excludes: list[str] = []
     for spec in HARNESS_REGISTRY.values():
         if spec.provision_worktree is None:
             continue
-        for entry in spec.provision_worktree(worktree_path):
+        for entry in spec.provision_worktree(worktree_path, repo_root):
             if entry not in excludes:
                 excludes.append(entry)
     return excludes

@@ -13,6 +13,7 @@ from sdd_parallel.autopilot import AutopilotLauncher, extract_session_id_from_st
 from sdd_parallel.cli import main
 from sdd_parallel.harnesses import (
     HARNESS_REGISTRY,
+    _provision_claude_worktree,
     build_harness_launch,
     get_harness_spec,
     provision_worktree_harnesses,
@@ -514,6 +515,51 @@ def test_configure_claude_settings_allows_bash_mv_without_duplicates(tmp_path: P
     allow = data["permissions"]["allow"]
     assert allow.count("Bash(mv *)") == 1
     assert data["sandbox"] == {"autoAllowBashIfSandboxed": True}
+
+
+def test_build_harness_launch_claude_sets_restore_config_env(tmp_path: Path) -> None:
+    """build_harness_launch('claude-code', ...) sets CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP=1."""
+    wt = tmp_path / "wt-claude"
+    wt.mkdir()
+    argv, env = build_harness_launch("claude-code", "Implement task", None, EffortTier.MEDIUM, wt)
+    assert argv[0] == "claude"
+    assert env["CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP"] == "1"
+
+
+def test_provision_claude_worktree_trusts_both_worktree_and_repo_root(tmp_path: Path) -> None:
+    """_provision_claude_worktree records hasTrustDialogAccepted for worktree and repo_root."""
+    repo_root = tmp_path / "main-repo"
+    wt_dir = repo_root / ".worktrees" / "track-a"
+    wt_dir.mkdir(parents=True)
+    cfg_path = tmp_path / "temp-claude.json"
+
+    excludes = _provision_claude_worktree(
+        wt_dir,
+        repo_root=repo_root,
+        claude_config_path=cfg_path,
+    )
+    assert ".claude/" in excludes
+    assert ".claude/settings.local.json" in excludes
+
+    data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    projects = data["projects"]
+    assert projects[wt_dir.resolve().as_posix()]["hasTrustDialogAccepted"] is True
+    assert projects[repo_root.resolve().as_posix()]["hasTrustDialogAccepted"] is True
+
+    # Also verify automatic repo_root derivation from linked .git file when repo_root=None
+    wt_linked = tmp_path / "linked-wt"
+    wt_linked.mkdir()
+    linked_gitdir = repo_root / ".git" / "worktrees" / "linked-wt"
+    linked_gitdir.mkdir(parents=True)
+    (linked_gitdir / "commondir").write_text("../..\n", encoding="utf-8")
+    (wt_linked / ".git").write_text(f"gitdir: {linked_gitdir.as_posix()}\n", encoding="utf-8")
+    cfg_derived = tmp_path / "temp-claude-derived.json"
+
+    _provision_claude_worktree(wt_linked, claude_config_path=cfg_derived)
+    derived_projects = json.loads(cfg_derived.read_text(encoding="utf-8"))["projects"]
+    assert derived_projects[wt_linked.resolve().as_posix()]["hasTrustDialogAccepted"] is True
+    assert derived_projects[repo_root.resolve().as_posix()]["hasTrustDialogAccepted"] is True
+
 
 
 
