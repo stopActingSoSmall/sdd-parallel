@@ -17,6 +17,19 @@ from sdd_parallel.models import EffortTier, TaskNode, TaskStatus, Wave, WaveTrac
 
 logger = logging.getLogger(__name__)
 
+
+def _is_beads_schema_migration_error(stderr: str) -> bool:
+    """Return True if bd CLI stderr indicates a Beads v1.4.0+ (v66) schema migration error."""
+    lowered = stderr.strip().lower()
+    if not lowered:
+        return False
+    if "bd migrate schema" in lowered:
+        return True
+    return "schema" in lowered and any(
+        token in lowered
+        for token in ("v66", "migrate", "migration", "outdated", "upgrade required")
+    )
+
 _BACKTICK_PATH_RE = re.compile(
     r"`([A-Za-z0-9_./-]+\.(?:py|ts|tsx|js|jsx|go|rs|sql|json|yaml|yml|toml|html|css|md))`"
 )
@@ -164,8 +177,20 @@ class BeadsAdapter:
                 encoding="utf-8",
                 check=False,
             )
-            if res.returncode == 0 and res.stdout.strip():
-                return res.stdout.splitlines()
+            if res.returncode == 0:
+                return res.stdout.splitlines() if res.stdout.strip() else []
+            stderr_text = (res.stderr or "").strip()
+            if _is_beads_schema_migration_error(stderr_text):
+                raise RuntimeError(
+                    "Beads database requires schema migration (Beads v1.4.0+ / v66). "
+                    f"Run `bd migrate schema` in {self.repo_root} before `sdd-parallel plan`. "
+                    f"Details: {stderr_text}"
+                )
+            logger.warning(
+                "bd export failed with exit code %s: %s",
+                res.returncode,
+                stderr_text,
+            )
             return []
         except OSError:
             return []
@@ -441,7 +466,7 @@ class BeadsAdapter:
         if target_file.is_file():
             try:
                 rel_path = target_file.relative_to(self.repo_root).as_posix()
-                subprocess.run(
+                res = subprocess.run(
                     ["bd", "import", "--allow-stale", "-i", rel_path],
                     cwd=self.repo_root,
                     capture_output=True,
@@ -449,6 +474,23 @@ class BeadsAdapter:
                     timeout=10,
                     check=False,
                 )
-            except Exception:
-                pass
+                if res.returncode != 0:
+                    stderr_text = (res.stderr or "").strip()
+                    if _is_beads_schema_migration_error(stderr_text):
+                        logger.warning(
+                            "Beads database requires schema migration (Beads v1.4.0+ / v66). "
+                            "Run `bd migrate schema` in %s (exit code %s): %s",
+                            self.repo_root,
+                            res.returncode,
+                            stderr_text,
+                        )
+                    else:
+                        logger.warning(
+                            "bd import --allow-stale -i %s failed with exit code %s: %s",
+                            rel_path,
+                            res.returncode,
+                            stderr_text,
+                        )
+            except Exception as exc:
+                logger.warning("Failed to run bd import during merge state sync: %s", exc)
         return None

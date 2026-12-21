@@ -213,6 +213,8 @@ Legend: 🔒 read-only (`chmod a-w` + `PreToolUse` deny) · 👻 hidden (`info/e
 | **Google Antigravity** (`agy`) | `Contract-Verified (v1.5.24)` | `prepare --wave 1 --antigravity-layout` places slots in `~/.gemini/antigravity/worktrees/<Project>/track-a`; `install-plugin` emits a strict-clean `hooks.json` (`agy plugin validate --strict`). |
 | **Cursor, Windsurf, OpenCode, Aider, Cline, Trae** | `Zero-Config Worktree / MCP` | `.worktrees/track-{a,b,c}`, `chmod a-w`, `ACTIVE_TRACK.md`, `claim-track` for external worktrees, `verify-wave`, and stdio MCP tools. |
 
+> **Recommended runtime:** Claude Code `>= 2.1.352` (fixes `claude -p` thinking truncation & worktree mount deletion), Codex CLI `>= 0.179.0` (hardened sandbox approval boundaries); Beads `>= 1.4.0` requires running `bd migrate schema` on legacy 1.3.x DBs.
+
 👉 Recipes (`local` `.worktrees/` vs `--antigravity-layout`, `claim-track`, MCP) in **[Section 1 of `docs/USER_GUIDE.md`](docs/USER_GUIDE.md#1-harness-connection-recipes-local-slots-vs-antigravity-layout)**.
 
 ---
