@@ -1,3 +1,5 @@
+> **Tradução arquivada.** A versão atualizada está em [English README](../../../README.md).
+
 <p align="center">
   <img src="../../assets/hero-banner.png" width="100%" alt="SDD-Parallel — Orquestrador determinístico de agentes de IA concorrentes">
 </p>

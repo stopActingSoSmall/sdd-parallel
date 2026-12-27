@@ -1,3 +1,5 @@
+> **アーカイブ済み翻訳。** 最新版は [English README](../../../README.md) をご覧ください。
+
 <p align="center">
   <img src="../../assets/hero-banner.png" width="100%" alt="SDD-Parallel — 決定論的並行 AI エージェントオーケストレーター">
 </p>

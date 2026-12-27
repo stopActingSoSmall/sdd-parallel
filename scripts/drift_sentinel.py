@@ -615,16 +615,14 @@ def check_glossary_banned_synonyms(repo_root: Path) -> list[DriftFinding]:
 
 
 def check_i18n_parity(repo_root: Path, release: bool = False) -> list[DriftFinding]:
-    """Verify header parity between canonical docs and translations."""
+    """Verify header parity between canonical docs and active translations.
+
+    Root README.md is the live source of truth; docs/i18n/*/README.md are
+    archived/community snapshots and are excluded from blocking H2 parity.
+    """
     findings: list[DriftFinding] = []
     i18n = repo_root / "docs" / "i18n"
     pairs = [
-        (repo_root / "README.md", i18n / "ru" / "README.md"),
-        (repo_root / "README.md", i18n / "zh-CN" / "README.md"),
-        (repo_root / "README.md", i18n / "es" / "README.md"),
-        (repo_root / "README.md", i18n / "pt-BR" / "README.md"),
-        (repo_root / "README.md", i18n / "ja" / "README.md"),
-        (repo_root / "README.md", i18n / "ko" / "README.md"),
         (repo_root / "ARCHITECTURE.md", i18n / "ru" / "ARCHITECTURE.md"),
         (repo_root / "ARCHITECTURE.md", i18n / "zh-CN" / "ARCHITECTURE.md"),
         (repo_root / "ARCHITECTURE.md", i18n / "es" / "ARCHITECTURE.md"),

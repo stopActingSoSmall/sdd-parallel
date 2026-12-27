@@ -1,3 +1,5 @@
+> **存档译本。** 最新版本请参阅 [English README](../../../README.md)。
+
 <p align="center">
   <img src="../../assets/hero-banner.png" width="100%" alt="SDD-Parallel — 确定性并行 AI 编程智能体编排器">
 </p>

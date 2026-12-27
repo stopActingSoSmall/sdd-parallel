@@ -1,3 +1,5 @@
+> **Архивный перевод.** Актуальная версия документации — [English README](../../../README.md).
+
 <p align="center">
   <img src="../../assets/hero-banner.png" width="100%" alt="SDD-Parallel — Детерминированный параллельный оркестратор ИИ-агентов">
 </p>
