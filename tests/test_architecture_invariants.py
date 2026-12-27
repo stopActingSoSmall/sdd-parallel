@@ -222,13 +222,7 @@ def test_multilingual_documentation_parity() -> None:
     i18n = repo_root / "docs" / "i18n"
 
     doc_pairs: list[tuple[Path, Path]] = [
-        # Root documentation
-        (repo_root / "README.md", i18n / "ru" / "README.md"),
-        (repo_root / "README.md", i18n / "zh-CN" / "README.md"),
-        (repo_root / "README.md", i18n / "es" / "README.md"),
-        (repo_root / "README.md", i18n / "pt-BR" / "README.md"),
-        (repo_root / "README.md", i18n / "ja" / "README.md"),
-        (repo_root / "README.md", i18n / "ko" / "README.md"),
+        # Root documentation (docs/i18n/*/README.md are archived snapshots)
         (repo_root / "ARCHITECTURE.md", i18n / "ru" / "ARCHITECTURE.md"),
         (repo_root / "ARCHITECTURE.md", i18n / "zh-CN" / "ARCHITECTURE.md"),
         (repo_root / "ARCHITECTURE.md", i18n / "es" / "ARCHITECTURE.md"),

@@ -1,3 +1,5 @@
+> **보관된 번역본.** 최신 버전은 [English README](../../../README.md)를 참고하세요.
+
 <p align="center">
   <img src="../../assets/hero-banner.png" width="100%" alt="SDD-Parallel — 결정론적 병렬 AI 에이전트 오케스트레이터">
 </p>
